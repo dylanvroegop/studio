@@ -25,17 +25,28 @@ import { useFirestore, useUser } from '@/firebase';
 import { parseScenarioAmount } from '@/lib/bank-cost-scenario';
 
 const euros = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
+const scopes = ['Altijd', 'Met bus', 'Zonder bus'] as const;
+type Scope = typeof scopes[number];
+const scenarios = ['Met bus', 'Zonder bus'] as const;
 const expenseSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(120),
+  scope: z.enum(scopes).optional(),
   amountCents: z.number().int().positive().max(9_999_999_999),
 });
 const expenseListSchema = z.array(expenseSchema);
 type Expense = z.infer<typeof expenseSchema>;
 
+function expenseScope(expense: Expense): Scope {
+  if (expense.scope) return expense.scope;
+  return /^(apartament|appartement|apartement|apartment)$/i.test(expense.name.trim()) ? 'Zonder bus' : 'Altijd';
+}
+
 function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string }) {
   const userRef = useMemo(() => doc(firestore, 'users', uid), [firestore, uid]);
   const nameInput = useRef<HTMLInputElement>(null);
+  const [scenario, setScenario] = useState<typeof scenarios[number]>('Zonder bus');
+  const [scope, setScope] = useState<Scope>('Altijd');
   const [expenses, setExpenses] = useState<Expense[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -57,6 +68,7 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
   }), [userRef, loadAttempt]);
 
   function resetForm() {
+    setScope('Altijd');
     setEditingId(null);
     setDraftId(null);
     setName('');
@@ -104,6 +116,7 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
     const result = expenseSchema.safeParse({
       id: editingId ?? draftId ?? crypto.randomUUID(),
       name: name.trim(),
+      scope,
       amountCents: parsed === null ? 0 : Math.round(parsed * 100),
     });
     if (!result.success) {
@@ -116,6 +129,7 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
 
   function edit(expense: Expense) {
     setEditingId(expense.id);
+    setScope(expenseScope(expense));
     setDraftId(null);
     setName(expense.name);
     setAmount((expense.amountCents / 100).toFixed(2).replace('.', ','));
@@ -123,18 +137,18 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
     nameInput.current?.focus();
   }
 
-  const monthlyTotal = expenses?.reduce((total, expense) => total + expense.amountCents, 0) ?? 0;
+  function included(expense: Expense, option: typeof scenarios[number]) {
+    const appliesTo = expenseScope(expense);
+    return appliesTo === 'Altijd' || appliesTo === option;
+  }
+  const visibleExpenses = expenses?.filter(expense => included(expense, scenario)) ?? [];
 
   return (
     <Card>
       <CardContent className="space-y-5 p-4 sm:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <h2 className="text-base font-semibold">Maandelijkse lasten tijdens je reis</h2>
-          {expenses && (
-            <p aria-live="polite" className="text-lg font-semibold tabular-nums sm:text-xl">
-              {euros.format(monthlyTotal / 100)} <span className="text-sm font-normal text-muted-foreground">per maand</span>
-            </p>
-          )}
+
         </div>
 
         {loadError ? (
@@ -146,6 +160,17 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
           <p role="status" className="text-sm text-muted-foreground">Maandlasten laden…</p>
         ) : (
           <>
+            <div aria-label="Reisscenario" role="group" className="grid grid-cols-2 gap-2">
+              {scenarios.map(option => {
+                const total = expenses.reduce((sum, expense) => sum + (included(expense, option) ? expense.amountCents : 0), 0);
+                return <button key={option} type="button" aria-pressed={scenario === option} disabled={saving}
+                  onClick={() => { setScenario(option); resetForm(); }}
+                  className={`rounded-lg border p-3 text-left ${scenario === option ? 'border-red-700 bg-red-700 text-white' : 'border-neutral-300'}`}>
+                  <span className="block text-sm">{option}</span>
+                  <strong className="tabular-nums">{euros.format(total / 100)}</strong> <small>/ mnd</small>
+                </button>;
+              })}
+            </div>
             <form onSubmit={save} className="space-y-2">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="min-w-[9rem] flex-1 space-y-1.5">
@@ -156,6 +181,13 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
                   <Label htmlFor="travel-expense-amount">Per maand (€)</Label>
                   <Input id="travel-expense-amount" inputMode="decimal" value={amount} placeholder="100,00" onChange={(event) => setAmount(event.target.value)} disabled={saving} required />
                 </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="travel-expense-scope">Meetellen bij</Label>
+                  <select id="travel-expense-scope" className="block h-10 rounded-md border bg-background px-3 text-sm" value={scope} disabled={saving}
+                    onChange={event => setScope(event.target.value as Scope)}>
+                    {scopes.map(option => <option key={option}>{option}</option>)}
+                  </select>
+                </div>
                 <div className="flex gap-2">
                   <Button type="submit" disabled={saving}>{editingId ? 'Opslaan' : 'Toevoegen'}</Button>
                   {editingId && <Button type="button" variant="outline" disabled={saving} onClick={resetForm}>Annuleren</Button>}
@@ -164,11 +196,11 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
               {formError && !toDelete && <p role="alert" className="text-sm text-destructive">{formError}</p>}
             </form>
 
-            {expenses.length > 0 && (
+            {visibleExpenses.length > 0 && (
               <ul className="divide-y border-y">
-                {expenses.map((expense) => (
+                {visibleExpenses.map((expense) => (
                   <li key={expense.id} className="flex flex-wrap items-center gap-x-3 py-1.5 text-sm">
-                    <span className="min-w-0 flex-1 break-words">{expense.name}</span>
+                    <span className="min-w-0 flex-1 break-words">{expense.name}<small className="block text-muted-foreground">{expenseScope(expense)}</small></span>
                     <span className="tabular-nums">{euros.format(expense.amountCents / 100)}</span>
                     <div className="flex">
                       <Button type="button" variant="ghost" size="icon" aria-label={`${expense.name} bewerken`} disabled={saving} onClick={() => edit(expense)}><Pencil className="h-4 w-4" /></Button>
@@ -185,7 +217,7 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Kostenpost verwijderen?</AlertDialogTitle>
-              <AlertDialogDescription>Verwijder {toDelete?.name} uit je maandelijkse reislasten.</AlertDialogDescription>
+              <AlertDialogDescription>Verwijder {toDelete?.name} uit {toDelete && expenseScope(toDelete) === 'Altijd' ? 'beide scenario’s' : 'dit scenario'}.</AlertDialogDescription>
             </AlertDialogHeader>
             {formError && toDelete && <p role="alert" className="text-sm text-destructive">{formError}</p>}
             <AlertDialogFooter>
