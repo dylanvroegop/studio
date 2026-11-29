@@ -44,7 +44,7 @@ function todayParts(): { today: string; monthStart: string; nextMonthStart: stri
 }
 
 function isInternalIncoming(transaction: FinanceBankTransaction): boolean {
-  return /bunq|paypal|top[- ]?up|dylan\s+vroegop|vroegop\s+timmerwerken|eigen\s+rekening|interne\s+overboeking/i.test(
+  return transaction.widget_internal === true || /bunq|paypal|top[- ]?up|dylan\s+vroegop|vroegop\s+timmerwerken|eigen\s+rekening|interne\s+overboeking/i.test(
     `${transaction.counterparty_name || ''} ${transaction.description || ''}`,
   );
 }

@@ -6,6 +6,7 @@ export interface Account {
   name: string;
   amount: number | null;
   at: string;
+  savings?: boolean;
   role: 'zakelijk' | 'privé' | 'onbekend';
 }
 export interface Receivable {
