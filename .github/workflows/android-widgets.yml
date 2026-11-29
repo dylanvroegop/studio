@@ -1,0 +1,67 @@
+name: Calvora Widgets
+on:
+  pull_request:
+    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml', 'src/lib/widgets/**', 'src/app/api/widgets/**']
+  push:
+    branches: [main]
+    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-widgets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - uses: android-actions/setup-android@v3
+      - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
+        env:
+          WIDGET_VERSION: ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-testverslagen
+          path: android-widgets/app/build/reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-for-release
+          path: android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: unsigned-for-release}
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: APK ondertekenen en certificaat controleren
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.CALVORA_WIDGET_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.CALVORA_WIDGET_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE" && test -n "$STORE_PASSWORD" || { echo "::error::Stel de twee Calvora signing secrets in."; exit 1; }
+          umask 077
+          key="$RUNNER_TEMP/calvora.p12"
+          trap 'rm -f "$key"' EXIT
+          printenv KEYSTORE | base64 -d > "$key"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias calvora --ks-pass env:STORE_PASSWORD --out Calvora-Widgets.apk app-release-unsigned.apk
+          "$signer" verify --verbose --print-certs Calvora-Widgets.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
+      - name: APK publiceren
+        env: {GH_TOKEN: ${{ github.token }}}
+        run: gh release create "widgets-$GITHUB_RUN_NUMBER" Calvora-Widgets.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Calvora Widgets 1.$GITHUB_RUN_NUMBER" --generate-notes
+
