@@ -6,6 +6,7 @@ import { doc, onSnapshot, runTransaction, type Firestore } from 'firebase/firest
 import { ArrowDown, ArrowUp, Plus, Pencil, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 
+import { Planner } from './planner';
 import { AppNavigation } from '@/components/AppNavigation';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Button } from '@/components/ui/button';
@@ -318,7 +319,7 @@ function ValuesPanel({ firestore, uid }: { firestore: Firestore; uid: string }) 
 }
 
 export default function PersonalFinancePage() {
-  const [tab, setTab] = useState<'finance' | 'values'>('finance');
+  const [tab, setTab] = useState('Overzicht');
   const router = useRouter();
   const { user, isUserLoading } = useUser();
   const firestore = useFirestore();
@@ -332,14 +333,15 @@ export default function PersonalFinancePage() {
   return (
     <div className="app-shell min-h-screen bg-black text-white [--primary:0_74%_43%] [--primary-foreground:0_0%_100%] [--ring:0_74%_43%]">
       <AppNavigation />
-      <DashboardHeader user={user} title="Personal Finance" />
-      <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-4 md:px-6 md:pt-6">
-        <nav aria-label="Personal Finance" className="mb-4 flex gap-1 rounded-lg border border-white/20 p-1">
-          {(['finance', 'values'] as const).map(id => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${tab === id ? 'bg-red-700 text-white' : 'text-white hover:bg-white/10'}`}>{id === 'finance' ? 'Maandlasten' : 'Waarden'}</button>)}
+      <DashboardHeader user={user} title="Persoonlijke financiën" />
+      <main className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 md:px-6 md:pt-6">
+        <nav aria-label="Persoonlijke financiën" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-white/20 p-1 min-[420px]:grid-cols-3 md:grid-cols-6">
+          {['Overzicht','Maandlasten',"Scenario's",'Jaarplanning','Investeringen','Waarden'].map(id => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`rounded-md px-2 py-2 text-sm font-semibold ${tab === id ? 'bg-red-700 text-white' : 'text-white hover:bg-white/10'}`}>{id}</button>)}
         </nav>
-        <div className="[--card:0_0%_100%] [--card-foreground:0_0%_5%] [--background:0_0%_100%] [--foreground:0_0%_5%] [--muted-foreground:0_0%_34%] [--input:0_0%_78%] [--border:0_0%_85%] [--accent:0_0%_93%] [--accent-foreground:0_0%_5%]">
-          <div hidden={tab !== 'finance'}><TravelBudget key={user.uid} firestore={firestore} uid={user.uid} /></div>
-          <div hidden={tab !== 'values'}><ValuesPanel key={user.uid} firestore={firestore} uid={user.uid} /></div>
+        <div className="space-y-4">
+          <Planner key={user.uid} db={firestore} uid={user.uid} tab={tab}/>
+          <details hidden={tab !== 'Maandlasten'} className="rounded-lg border p-3"><summary>Oorspronkelijke reisbegroting</summary><TravelBudget key={user.uid} firestore={firestore} uid={user.uid} /></details>
+          <div hidden={tab !== 'Waarden'}><ValuesPanel key={user.uid} firestore={firestore} uid={user.uid} /></div>
         </div>
       </main>
     </div>
