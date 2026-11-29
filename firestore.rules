@@ -181,6 +181,7 @@ service cloud.firestore {
 
     // Rules for the 'users' collection (User Settings)
     match /users/{userId} {
+      match /voeding/{document} { allow read, write: if isOwner(userId); }
       allow read, write: if isOwner(userId);
     }
 

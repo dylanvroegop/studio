@@ -1,0 +1,66 @@
+[
+  {
+    "store": "AH",
+    "name": "Albert Heijn Neringpassage",
+    "address": "Neringpassage 127 Lelystad",
+    "lat": 52.50883169999999,
+    "lon": 5.477358199999999,
+    "url": "https://www.ah.nl/winkels/nederland/lelystad/neringpassage-127/8601"
+  },
+  {
+    "store": "AH",
+    "name": "Albert Heijn Kamp",
+    "address": "Kamp 4222 Lelystad",
+    "lat": 52.5019883,
+    "lon": 5.4889905,
+    "url": "https://www.ah.nl/winkels/nederland/lelystad/kamp-4222/1116"
+  },
+  {
+    "store": "AH",
+    "name": "Albert Heijn Kempenaar",
+    "address": "Kempenaar 341 Lelystad",
+    "lat": 52.51777879999999,
+    "lon": 5.4608629,
+    "url": "https://www.ah.nl/winkels/nederland/lelystad/kempenaar-341/4071"
+  },
+  {
+    "store": "AH",
+    "name": "Albert Heijn Voorhof",
+    "address": "Voorhof 12 Lelystad",
+    "lat": 52.5139569,
+    "lon": 5.5033599,
+    "url": "https://www.ah.nl/winkels/nederland/lelystad/voorhof-12/8784"
+  },
+  {
+    "store": "AH",
+    "name": "Albert Heijn Ranonkellaan",
+    "address": "Ranonkellaan 1 Lelystad",
+    "lat": 52.4902326,
+    "lon": 5.4398905,
+    "url": "https://www.ah.nl/winkels/nederland/lelystad/ranonkellaan-1/2257"
+  },
+  {
+    "store": "Jumbo",
+    "name": "Jumbo de waag",
+    "address": "Waagpassage 76 Lelystad",
+    "lat": 52.51007,
+    "lon": 5.47327,
+    "url": "https://www.jumbo.com/winkel/lelystad/jumbo-lelystad-de-waag"
+  },
+  {
+    "store": "Jumbo",
+    "name": "Jumbo jumbo dusselaar",
+    "address": "Jol 37-01 Lelystad",
+    "lat": 52.510327,
+    "lon": 5.447317,
+    "url": "https://www.jumbo.com/winkel/lelystad/jumbo-lelystad-jumbo-dusselaar"
+  },
+  {
+    "store": "Jumbo",
+    "name": "Jumbo van leijen",
+    "address": "Voorstraat 282 Lelystad",
+    "lat": 52.493662,
+    "lon": 5.490848,
+    "url": "https://www.jumbo.com/winkel/lelystad/jumbo-lelystad-van-leijen"
+  }
+]
