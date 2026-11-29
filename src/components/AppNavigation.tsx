@@ -40,13 +40,6 @@ const BASE_NAV_ITEMS: NavigationItem[] = [
         iconColorClassActive: 'text-sky-300',
     },
     {
-        href: '/facturen/start',
-        label: 'Factureren',
-        icon: ReceiptText,
-        iconColorClass: 'text-emerald-400',
-        iconColorClassActive: 'text-emerald-300',
-    },
-    {
         href: '/offertes',
         label: 'Offertes',
         icon: FileText,
@@ -148,8 +141,6 @@ const BASE_NAV_ITEMS: NavigationItem[] = [
 
 function isActivePath(pathname: string, href: string): boolean {
     if (href === '/instellingen') return pathname.startsWith('/instellingen') || pathname.startsWith('/meldingen');
-    if (href === '/facturen/start') return pathname === '/facturen/start' || pathname === '/facturen/nieuw';
-    if (href === '/facturen') return pathname.startsWith('/facturen') && pathname !== '/facturen/start' && pathname !== '/facturen/nieuw';
     if (href === '/dashboard') return pathname === '/dashboard';
     if (href === '/offertes/nieuw') return pathname === '/offertes/nieuw';
     if (href === '/offertes') return pathname.startsWith('/offertes') && !pathname.startsWith('/offertes/nieuw');
