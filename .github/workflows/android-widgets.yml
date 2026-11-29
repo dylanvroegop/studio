@@ -1,9 +1,9 @@
 name: Calvora Widgets
 on:
   pull_request:
-    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml', 'src/lib/widgets/**', 'src/app/api/widgets/**']
+    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml', 'src/**', 'scripts/widget*.test.cjs']
   push:
-    branches: [main, feature/native-android-widgets]
+    branches: [main]
     paths: ['android-widgets/**', '.github/workflows/android-widgets.yml']
   workflow_dispatch:
 permissions:
@@ -36,6 +36,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
         env:
           WIDGET_VERSION: ${{ github.run_number }}
@@ -62,6 +64,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: unsigned-for-release}
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - run: sdkmanager 'build-tools;35.0.0'
       - name: APK ondertekenen en certificaat controleren
         shell: bash
