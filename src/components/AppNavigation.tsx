@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getIdTokenResult } from 'firebase/auth';
 import type { LucideIcon } from 'lucide-react';
 import Image from 'next/image';
-import { Compass, Menu, X, FileText, Plus, Calculator, Receipt, ReceiptText, CalendarDays, Wallet, Boxes, Clock3, ClipboardList, Inbox, Mic, Settings } from 'lucide-react';
+import {  Menu, X, FileText, Plus, Calculator, Receipt, ReceiptText, CalendarDays, Wallet, Boxes, Clock3, ClipboardList, Inbox, Mic, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -33,18 +33,18 @@ function clampNavigationWidth(width: number): number {
 
 const BASE_NAV_ITEMS: NavigationItem[] = [
     {
+        href: '/personal-finance',
+        label: 'Personal',
+        icon: Wallet,
+        iconColorClass: 'text-lime-400',
+        iconColorClassActive: 'text-lime-300',
+    },
+    {
         href: '/aanvragen',
         label: 'Aanvragen',
         icon: Inbox,
         iconColorClass: 'text-sky-400',
         iconColorClassActive: 'text-sky-300',
-    },
-    {
-        href: '/facturen/start',
-        label: 'Factureren',
-        icon: ReceiptText,
-        iconColorClass: 'text-emerald-400',
-        iconColorClassActive: 'text-emerald-300',
     },
     {
         href: '/offertes',
@@ -87,20 +87,6 @@ const BASE_NAV_ITEMS: NavigationItem[] = [
         icon: Calculator,
         iconColorClass: 'text-teal-400',
         iconColorClassActive: 'text-teal-300',
-    },
-    {
-        href: '/personal-finance',
-        label: 'Personal Finance',
-        icon: Wallet,
-        iconColorClass: 'text-lime-400',
-        iconColorClassActive: 'text-lime-300',
-    },
-    {
-        href: '/vision',
-        label: 'Vision',
-        icon: Compass,
-        iconColorClass: 'text-emerald-400',
-        iconColorClassActive: 'text-emerald-300',
     },
     {
         href: '/planning',
@@ -147,9 +133,8 @@ const BASE_NAV_ITEMS: NavigationItem[] = [
 ];
 
 function isActivePath(pathname: string, href: string): boolean {
+    if (href === '/personal-finance') return pathname.startsWith(href) || pathname === '/vision';
     if (href === '/instellingen') return pathname.startsWith('/instellingen') || pathname.startsWith('/meldingen');
-    if (href === '/facturen/start') return pathname === '/facturen/start' || pathname === '/facturen/nieuw';
-    if (href === '/facturen') return pathname.startsWith('/facturen') && pathname !== '/facturen/start' && pathname !== '/facturen/nieuw';
     if (href === '/dashboard') return pathname === '/dashboard';
     if (href === '/offertes/nieuw') return pathname === '/offertes/nieuw';
     if (href === '/offertes') return pathname.startsWith('/offertes') && !pathname.startsWith('/offertes/nieuw');

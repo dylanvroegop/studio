@@ -67,7 +67,7 @@ export function DashboardHeader({
     }
     if (pathname === '/snel-toevoegen') return { icon: Plus, iconClassName: 'text-teal-400' };
     if (pathname === '/totalen') return { icon: Calculator, iconClassName: 'text-teal-400' };
-    if (pathname === '/personal-finance') return { icon: Wallet, iconClassName: 'text-lime-400' };
+    if (pathname.startsWith('/personal-finance')) return { icon: Wallet, iconClassName: 'text-lime-400' };
     if (pathname.startsWith('/kosten')) {
       return {
         icon: Receipt,
