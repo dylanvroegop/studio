@@ -3,12 +3,27 @@ on:
   pull_request:
     paths: ['android-widgets/**', '.github/workflows/android-widgets.yml', 'src/lib/widgets/**', 'src/app/api/widgets/**']
   push:
-    branches: [main]
+    branches: [main, feature/native-android-widgets]
     paths: ['android-widgets/**', '.github/workflows/android-widgets.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: node --test scripts/widget*.test.cjs scripts/finance-knab-history.test.cjs scripts/bank-cost-summary.test.cjs scripts/knab-cost-list.test.cjs
+      - run: npm run test:personal-finance && npm run test:winst
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
   verify:
     runs-on: ubuntu-latest
     defaults:
@@ -25,6 +40,10 @@ jobs:
         env:
           WIDGET_VERSION: ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
+        with:
+          name: Calvora-Widgets-test-APK
+          path: android-widgets/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: android-testverslagen
@@ -35,7 +54,7 @@ jobs:
           path: android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: verify
+    needs: [verify, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,6 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
       - name: APK publiceren
-        env: {GH_TOKEN: ${{ github.token }}}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release create "widgets-$GITHUB_RUN_NUMBER" Calvora-Widgets.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Calvora Widgets 1.$GITHUB_RUN_NUMBER" --generate-notes
 
