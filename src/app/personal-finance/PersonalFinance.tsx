@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Planner } from './planner';
+import { Voeding } from './Voeding';
 import { PersonalTabs, personalTabs } from '@/components/PersonalTabs';
 import { usePathname, useRouter } from 'next/navigation';
 import { doc, onSnapshot, runTransaction, type Firestore } from 'firebase/firestore';
@@ -412,7 +413,7 @@ export default function PersonalFinancePage() {
       <main className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 md:px-6 md:pt-6">
         <PersonalTabs active={tab[0]} />
         <div className="space-y-4">
-          <Planner key={user.uid} db={firestore} uid={user.uid} tab={tab[1]} />
+          {tab[0] === "food" ? <Voeding key={user.uid} db={firestore} user={user} /> : <Planner key={user.uid} db={firestore} uid={user.uid} tab={tab[1]} />}
           {tab[0] === 'expenses' && <details className="rounded-lg border p-3"><summary>Oorspronkelijke reisbegroting</summary><TravelBudget firestore={firestore} uid={user.uid} /></details>}
           {tab[0] === 'values' && <ValuesPanel firestore={firestore} uid={user.uid} />}
         </div>
