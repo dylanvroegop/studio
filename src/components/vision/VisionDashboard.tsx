@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Compass, Map, Wallet, Heart, Network, BookOpen } from 'lucide-react';
+import { PersonalTabs } from '@/components/PersonalTabs';
 import { AppNavigation } from '@/components/AppNavigation';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { Button } from '@/components/ui/button';
@@ -78,8 +79,9 @@ export function VisionDashboard({ user }: { user: User }) {
   return (
     <div className="app-shell min-h-screen bg-background">
       <AppNavigation />
-      <DashboardHeader user={user} title="Vision" />
+      <DashboardHeader user={user} title="Personal" />
       <main className="mx-auto w-full min-w-0 max-w-6xl space-y-4 px-3 pb-16 pt-3 sm:px-6">
+        <PersonalTabs active="vision" />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Vision</h1>
           <span className="text-xs text-muted-foreground" role="status">
