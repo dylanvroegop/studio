@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths: ['android-widgets/**', '.github/workflows/android-widgets.yml']
   workflow_dispatch:
+concurrency:
+  group: calvora-widgets-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -26,6 +29,8 @@ jobs:
           NEXT_TELEMETRY_DISABLED: '1'
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      archive-id: ${{ steps.archive.outputs.artifact-id }}
     defaults:
       run:
         working-directory: android-widgets
@@ -41,6 +46,17 @@ jobs:
       - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
         env:
           WIDGET_VERSION: ${{ github.run_number }}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm}
+      - run: npm ci --no-audit --no-fund
+        working-directory: .
+      - name: Android-signing en update-identiteit testen met tijdelijke sleutel
+        working-directory: .
+        run: |
+          apk=android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
+          node scripts/widget-signing-fixture.cjs "$apk" "$RUNNER_TEMP/proof"
+          python3 android-widgets/ci/attach-signature.py "$apk" "$RUNNER_TEMP/proof" "$RUNNER_TEMP/verified.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/verified.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: Calvora-Widgets-test-APK
@@ -51,6 +67,7 @@ jobs:
           name: android-testverslagen
           path: android-widgets/app/build/reports
       - uses: actions/upload-artifact@v4
+        id: archive
         with:
           name: unsigned-for-release
           path: android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
@@ -61,31 +78,46 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with: {name: unsigned-for-release}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - run: sdkmanager 'build-tools;35.0.0'
-      - name: APK ondertekenen en certificaat controleren
-        shell: bash
-        env:
-          KEYSTORE: ${{ secrets.CALVORA_WIDGET_KEYSTORE }}
-          STORE_PASSWORD: ${{ secrets.CALVORA_WIDGET_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$KEYSTORE" && test -n "$STORE_PASSWORD" || { echo "::error::Stel de twee Calvora signing secrets in."; exit 1; }
-          umask 077
-          key="$RUNNER_TEMP/calvora.p12"
-          trap 'rm -f "$key"' EXIT
-          printenv KEYSTORE | base64 -d > "$key"
-          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$signer" sign --ks "$key" --ks-key-alias calvora --ks-pass env:STORE_PASSWORD --out Calvora-Widgets.apk app-release-unsigned.apk
-          "$signer" verify --verbose --print-certs Calvora-Widgets.apk
-      - uses: actions/upload-artifact@v4
-        with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
-      - name: APK publiceren
+          packages: 'build-tools;35.0.0'
+      - name: Gecontroleerd archief klaarzetten
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "widgets-$GITHUB_RUN_NUMBER" Calvora-Widgets.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Calvora Widgets 1.$GITHUB_RUN_NUMBER" --generate-notes
-
+          ARTIFACT_ID: ${{ needs.verify.outputs.archive-id }}
+        run: |
+          set -euo pipefail
+          tag="widgets-$GITHUB_RUN_NUMBER"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > verified-unsigned.zip
+          unzip -o verified-unsigned.zip -d unsigned
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" --title "Calvora Widgets 1.$GITHUB_RUN_NUMBER" --notes "APK wordt geverifieerd."
+          fi
+          gh release upload "$tag" verified-unsigned.zip --clobber
+      - name: Productiehandtekening ophalen en met Android SDK verifiëren
+        run: |
+          set -euo pipefail
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 60 "https://app.calvora.nl/api/widgets/release/$GITHUB_RUN_ID" -o proof.json && jq -e '.block and .sha256' proof.json >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 15
+          done
+          test "$ready" = true || { echo "::error::De productieomgeving heeft het geverifieerde buildarchief nog niet ondertekend."; exit 1; }
+          python3 android-widgets/ci/attach-signature.py unsigned/app-release-unsigned.apk proof.json Calvora-Widgets.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Calvora-Widgets.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
+      - name: Installatiebestand publiceren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="widgets-$GITHUB_RUN_NUMBER"
+          gh release upload "$tag" Calvora-Widgets.apk --clobber
+          gh release edit "$tag" --prerelease=false --latest --notes "Download Calvora-Widgets.apk. Koppel via Personal → Widgets."
+          gh release delete-asset "$tag" verified-unsigned.zip --yes
