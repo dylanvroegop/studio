@@ -5,7 +5,7 @@ import {Download,RefreshCw,Smartphone,Link2,Wallet} from 'lucide-react';
 import type {WidgetBank} from '@/lib/widgets/bank';
 import type {Metric} from '@/lib/widgets/snapshot';
 type Prefs={goal?:number;date?:string;defaultMetric?:string;hideAmounts?:boolean;scenario?:string;checking?:string[]};
-type Overview={bank:WidgetBank;snapshot:{items:Metric[];generatedAt:string};prefs:Prefs;devices:{id:string;name:string;lastSeen:number;revoked:boolean;expires:number}[];plans:{id:string;name:string}[]};
+type Overview={bank:WidgetBank;bankUnavailable?:boolean;snapshot:{items:Metric[];generatedAt:string};prefs:Prefs;devices:{id:string;name:string;lastSeen:number;revoked:boolean;expires:number}[];plans:{id:string;name:string}[]};
 const euros=(c:number)=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(c/100);
 const when=(v:string|number|null)=>v?new Date(v).toLocaleString('nl-NL'):'Nog niet gesynchroniseerd';
 function localNow(){const d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
@@ -41,7 +41,8 @@ export default function WidgetSettings({user}:{user:Pick<User,'getIdToken'>}){
  {!data&&<p>{busy?'Widgetgegevens laden…':'Ververs om opnieuw te proberen.'}</p>}
  {data&&<>
  <div className={panel}><h3 className="flex items-center gap-2 font-semibold"><Wallet size={19}/>Zakelijke spaarrekeningen</h3>
- {!data.bank.savings.length&&<p className="text-sm text-neutral-300">Neem het actuele saldo en de peiltijd over uit Knab.</p>}
+ {data.bankUnavailable&&<p role="status">Bankgegevens tijdelijk niet bereikbaar.</p>}
+ {!data.bankUnavailable&&!data.bank.savings.length&&<p className="text-sm text-neutral-300">Neem het actuele saldo en de peiltijd over uit Knab.</p>}
  {data.bank.savings.map(s=><details key={s.iban} className="rounded-lg border border-white/15 p-3"><summary className="cursor-pointer"><strong>{s.name}</strong> · {euros(s.cents)} {s.archived?' · Gearchiveerd':''}<small className="block">{s.source} · {when(s.lastSync)} {s.warning&&' · '+s.warning}</small></summary>
  <div className="mt-3 space-y-4"><p className="break-all text-sm">{s.iban}</p>
  <form className={form} onSubmit={e=>submit(e,d=>({action:'account',iban:s.iban,name:d.get('name'),archived:d.has('archived')}))}>

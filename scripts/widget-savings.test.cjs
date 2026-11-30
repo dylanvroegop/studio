@@ -35,3 +35,10 @@ test('rente, correcties en nieuwe afstemmingen behouden historie',()=>{
   const reconciled=run([row],[entry,correction,{...entry,id:'3',kind:'afstemming',at:'2026-11-04T12:00:00Z',cents:12000}]);
   assert.equal(reconciled.cents,12000);assert.equal(reconciled.history.length,5);
 });
+
+test('achtcijferig Knab-spaarnummer en historische saldoveranderingen',()=>{
+ const {validSavingsNumber}=require('../src/lib/widgets/savings');
+ assert.equal(validSavingsNumber('01234567'),true);assert.equal(validSavingsNumber('1234'),false);
+ const result=calculateSavings({...account,iban:'01234567'},[],[{...row,other:'01234567'}],[]);
+ assert.deepEqual(result.trend,[100,107.15]);
+});

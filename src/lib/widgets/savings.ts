@@ -22,6 +22,7 @@ export function calculateSavings(account: SavingsAccount, entries: Entry[], book
     if (e.kind!=='afstemming' && Date.parse(e.at)>Date.parse(at)) cents+=Number(e.cents);
   }
   const decisions = new Map(reviews.map(r=>[JSON.stringify([r.source_iban,r.source_ref]),r]));
+  const deltas = history.filter(e=>e.kind!=='afstemming' && Date.parse(e.at)>Date.parse(at)).map(e=>({at:e.at,cents:Number(e.cents)}));
   const pending: Booking[] = [];
   const seen = new Set<string>();
   for (const b of bookings) {
@@ -34,7 +35,7 @@ export function calculateSavings(account: SavingsAccount, entries: Entry[], book
     const before = b.at ? Date.parse(b.at)<=Date.parse(at) : b.day && b.day<day;
     const booked = r?.anchor===epoch ? r.include : undefined;
     const uncertain = !exact || !b.day || (!b.at && b.day===day) || b.ref.startsWith('row:');
-    if (b.currency!=='EUR') { if (!before) pending.push(b); continue; }
+    if (b.currency!=='EUR') { if (!before && booked!==false) pending.push(b); continue; }
     if (before || booked===false) {
       if (exact || r?.iban===account.iban) movements.push({at:b.at||b.day,cents:-b.cents,label:'Verwerkt in eerdere periode'});
       continue;
@@ -42,8 +43,11 @@ export function calculateSavings(account: SavingsAccount, entries: Entry[], book
     if (booked!==true && uncertain) { pending.push(b); continue; }
     const delta=-b.cents;
     cents+=delta;
+    deltas.push({at:b.at||b.day,cents:delta});
     movements.push({at:b.at||b.day,cents:delta,label:delta>0?'Storting':'Opname'});
   }
   movements.sort((a,b)=>b.at.localeCompare(a.at));
-  return {cents,epoch,at,history:movements,pending};
+  let running=Number(anchor?.cents??account.opening_cents);
+  const trend=[running,...deltas.sort((a,b)=>a.at.localeCompare(b.at)).map(d=>(running+=d.cents))].slice(-14).map(c=>c/100);
+  return {cents,epoch,at,history:movements,pending,trend};
 }

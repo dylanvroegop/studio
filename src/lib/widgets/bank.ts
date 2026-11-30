@@ -36,14 +36,14 @@ export async function readWidgetBank(uid:string) {
   if(linked.error)throw Error('Rekeningen niet beschikbaar');
   const sources=[...new Set((linked.data??[]).filter(x=>x.cash_account_type!=='SVGS').map(x=>normalizeIban(String(x.iban??''))).filter(x=>/^NL\d{2}KNAB\d{10}$/.test(x)&&!saved.some(s=>s.iban===x)))];
   const histories=saved.length?await Promise.all(sources.map(iban=>loadKnabTransactionHistory(owner,{iban}))):[];
-  const bookings=histories.flatMap(h=>h.transactions.map(t=>booking(h.metadata.iban,t)));
+  const bookings=histories.flatMap(h=>h.transactions.filter(t=>['BOOK','BOOKED'].includes(String((t.raw as {status?:unknown}|null)?.status??'').toUpperCase())).map(t=>booking(h.metadata.iban,t)));
   const times=histories.map(h=>h.metadata.lastSyncedAt).filter((s):s is string=>!!s).sort();
   const lastSync=times.length===histories.length?times[0]??null:null;
   const savings=saved.map(account=>{
     const ledger=calculateSavings(account,entries,bookings,reviews);
     const bank=direct.find(b=>b.iban===account.iban&&b.savings&&b.amount!=null);
     const day=dayNL(new Date(ledger.at));
-    const gaps=!histories.length||histories.some(h=>!h.metadata.connected||!h.metadata.lastSyncedAt||!h.metadata.firstBookingDate||h.metadata.firstBookingDate>day);
+    const gaps=!histories.length||histories.some(h=>h.transactions.some(t=>!(t.raw as {status?:unknown}|null)?.status)||!h.metadata.connected||!h.metadata.lastSyncedAt||!h.metadata.firstBookingDate||h.metadata.firstBookingDate>day);
     return {...account,...ledger,cents:bank?Math.round(bank.amount!*100):ledger.cents,source:bank?'Bank':'Berekend',
       lastSync:bank?.at||lastSync,warning:bank?'':[gaps?'Dekking controleren':'',ledger.pending.length?'Beoordeling nodig':''].filter(Boolean).join(' · ')};
   });

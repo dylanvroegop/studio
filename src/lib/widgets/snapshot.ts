@@ -16,7 +16,7 @@ export const settingsPath='/personal-finance/widgets';
 const fmt=(n:number|null|undefined)=>n==null?'Niet beschikbaar':n.toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
 const total=(xs:(number|null)[])=>xs.length&&xs.every((x):x is number=>x!==null)?xs.reduce((a,x)=>a+x,0):null;
 const oldest=(xs:(string|null|undefined)[])=>xs.length&&xs.every(Boolean)?xs.map(x=>x!).sort()[0]:undefined;
-export interface Metric {id:string;title:string;value:string;detail:string;path:string;financial:boolean;progress?:number;trend?:number[];asOf?:string}
+export interface Metric {id:string;title:string;value:string;detail:string;path:string;financial:boolean;progress?:number;trend?:number[];asOf?:string;sourceError?:boolean}
 export async function buildSnapshot(uid:string,bankInput?:Promise<WidgetBank>,fresh=false){
   const now=new Date(),today=dayNL(now),month=today.slice(0,7)+'-01';
   const db=initFirebaseAdmin().firestore,prefs=(await preferences(uid).get()).data()??{};
@@ -40,8 +40,8 @@ export async function buildSnapshot(uid:string,bankInput?:Promise<WidgetBank>,fr
   const source=saved.some(s=>s.source==='Berekend')?(direct.length||saved.some(s=>s.source==='Bank')?'Bank + berekend':'Berekend'):'Bank';
   const warning=[...new Set(saved.map(s=>s.warning).filter(Boolean))].join(' · ');
   const at=oldest([...saved.map(s=>s.lastSync),...direct.map(a=>a.at)]);
-  add('savings','Zakelijk spaarsaldo',fmt(savings),savings===null?'Controleer de spaarrekeningen':[source,warning].filter(Boolean).join(' · '),settingsPath,true,{asOf:at});
-  for(const s of saved)add('saving-'+createHash('sha256').update(s.iban).digest('hex').slice(0,20),s.name,fmt(s.cents/100),[s.source,s.warning].filter(Boolean).join(' · '),settingsPath,true,{asOf:s.lastSync??undefined});
+  add('savings','Zakelijk spaarsaldo',fmt(savings),savings===null?'Controleer de spaarrekeningen':[source,warning].filter(Boolean).join(' · '),settingsPath,true,{asOf:at,trend:saved.length===1&&!direct.length&&saved[0].source==='Berekend'?saved[0].trend:undefined});
+  for(const s of saved)add('saving-'+createHash('sha256').update(s.iban).digest('hex').slice(0,20),s.name,fmt(s.cents/100),[s.source,s.warning].filter(Boolean).join(' · '),settingsPath,true,{asOf:s.lastSync??undefined,trend:s.source==='Berekend'?s.trend:undefined});
   add('checking','Zakelijke betaalrekening',fmt(cash),checking.length?'Bank · '+checking.map(a=>a.name).join(', '):'Kies een betaalrekening','/bank-overzicht',true,{asOf:oldest(checking.map(a=>a.at))});
   add('available','Totaal beschikbaar',fmt(cash!==null&&savings!==null?cash+savings:null),['Zakelijk betalen + sparen',warning].filter(Boolean).join(' · '),settingsPath,true,{asOf:oldest([at,...checking.map(a=>a.at)])});
   add('revenue','Omzet deze maand',fmt(i?.revenue),'Gefactureerd excl. btw','/facturen',true);
@@ -76,6 +76,8 @@ export async function buildSnapshot(uid:string,bankInput?:Promise<WidgetBank>,fr
   const meals=mealDoc?.get('meals'),store=mealDoc?.get('store');
   const hasMeals=Array.isArray(meals)&&meals.length>0&&meals.every(x=>typeof x==='string');
   add('nutrition','Voeding vandaag',hasMeals?String(store||'Dagplanning'):'Geen dagplanning',hasMeals?meals.map((x:string,i:number)=>(['Ontbijt','Lunch','Avondeten','Tussendoor'][i]??'Maaltijd')+' · '+x).join(' / '):'Geen opgeslagen plan voor vandaag',hasMeals?'/personal-finance/voeding':settingsPath);
+  const sources=[['savings','checking','available','goal'],['revenue','dayRevenue','invoices','receipts'],['profit','forecast'],['hoursMonth'],['hoursToday'],['job','meeting'],['goals','tasks'],['freedom']];
+  for(const [index,ids] of sources.entries())if(result[index].status==='rejected')for(const metric of items)if(ids.includes(metric.id))metric.sourceError=true;
   return {generatedAt:new Date().toISOString(),defaultMetric:prefs.defaultMetric||'savings',hideAmounts:!!prefs.hideAmounts,items};
 }
 export function forDevice(s:Awaited<ReturnType<typeof buildSnapshot>>){

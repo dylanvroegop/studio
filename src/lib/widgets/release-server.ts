@@ -18,7 +18,7 @@ export async function releaseSignature(runId:string){
   if(run.repository?.id!==repositoryId||run.head_repository?.id!==repositoryId||run.head_branch!=='main'||
      !['push','workflow_dispatch'].includes(run.event)||run.path!=='.github/workflows/android-widgets.yml'||!Number.isSafeInteger(run.run_number))throw Error('Geen productiebouw');
   const [jobs,artifacts]=await Promise.all([metadata('/actions/runs/'+runId+'/jobs'),metadata('/actions/runs/'+runId+'/artifacts')]);
-  if(!['verify','web'].every(name=>jobs.jobs.some((j:{name:string;conclusion:string})=>j.name===name&&j.conclusion==='success')))throw Error('Controles niet afgerond');
+  if(!['verify','web','device'].every(name=>jobs.jobs.some((j:{name:string;conclusion:string})=>j.name===name&&j.conclusion==='success')))throw Error('Controles niet afgerond');
   const artifact=artifacts.artifacts.find((a:{name:string;expired:boolean})=>a.name==='unsigned-for-release'&&!a.expired);
   if(!/^sha256:[a-f0-9]{64}$/.test(artifact?.digest??'')||artifact.size_in_bytes>25*1024*1024)throw Error('Artifact niet beschikbaar');
   const fs=initFirebaseAdmin().firestore,cache=fs.collection('widget_release_signatures').doc(artifact.digest.slice(7));

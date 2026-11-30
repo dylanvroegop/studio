@@ -152,7 +152,7 @@ export function summarizeThisMonth(transactions: BankTransactionView[]): BankOve
     const date = new Date(tx.bookingDate);
     if (Number.isNaN(date.getTime())) continue;
     if (date.getMonth() !== month || date.getFullYear() !== year) continue;
-    if (tx.amount >= 0) income += tx.amount;
+    if (tx.amount >= 0 && tx.category !== 'internal') income += tx.amount;
     if (tx.amount < 0 && tx.category === 'private') privateWithdrawals += tx.amount;
     if (tx.amount < 0 && tx.category !== 'private' && tx.category !== 'internal') expenses += tx.amount;
   }

@@ -66,7 +66,7 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
             val proof=Local.sign(listOf("calvora-widgets-v1","GET","/api/widgets/snapshot",id,stamp,nonce).joinToString("\n"))
             val data=request(ORIGIN+"/api/widgets/snapshot",headers=mapOf("X-Device" to id,"X-Time" to stamp,"X-Nonce" to nonce,"X-Proof" to proof))
             require(data.getJSONArray("items").length()>0)
-            if(p.getString("id",null)==id)Local.save(c,data)
+            if(p.getString("id",null)==id)Local.save(c,withLastKnown(data,Local.read(c)))
             Result.success()
         }catch(e:HttpError){
             if(p.getString("id",null)==id){
@@ -82,4 +82,20 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
         CalvoraWidget().updateAll(c)
         result
     }
+}
+internal fun withLastKnown(data:JSONObject,previous:JSONObject?):JSONObject {
+    if(previous==null||data.optBoolean("hideAmounts")||previous.optBoolean("hideAmounts"))return data
+    val old=metrics(previous).associateBy{it.optString("id")}
+    val items=data.getJSONArray("items")
+    for(i in 0 until items.length()){
+        val item=items.getJSONObject(i)
+        if(!item.optBoolean("sourceError"))continue
+        val cached=old[item.optString("id")]?:continue
+        if(cached.optString("value")=="Niet beschikbaar")continue
+        val retained=JSONObject(cached.toString())
+        retained.put("asOf",cached.optString("asOf").ifBlank{previous.optString("generatedAt")})
+        retained.put("detail","Bron onbereikbaar · "+cached.optString("detail").removePrefix("Bron onbereikbaar · "))
+        items.put(i,retained)
+    }
+    return data
 }

@@ -46,6 +46,7 @@ class MainActivity:Screen(),SharedPreferences.OnSharedPreferenceChangeListener{
         label("Widget toevoegen",20f);label("Houd je startscherm ingedrukt, kies Widgets → Calvora Widgets en selecteer het gegeven. Sleep de randen om het formaat te wijzigen.")
         button("Controleer op updates"){checkUpdate()}.tag="update"
         refresh()
+        showKnownUpdate()
         if(System.currentTimeMillis()-prefs(this).getLong("updateCheck",0)>86400000)checkUpdate()
     }
     private fun connect(){val entered=code.text.toString();go.isEnabled=false
@@ -58,15 +59,23 @@ class MainActivity:Screen(),SharedPreferences.OnSharedPreferenceChangeListener{
         state.text=if(linked)listOf("Gekoppeld",stampLabel(Local.read(this)?.optString("generatedAt").orEmpty()),prefs(this).getString("state","")).filter{!it.isNullOrBlank()}.joinToString(" · ")
             else "Maak in Personal → Widgets een koppelcode aan en plak deze hieronder."
     }
+    private fun showKnownUpdate():Boolean {
+        val version=prefs(this).getInt("releaseVersion",0)
+        if(version<=BuildConfig.VERSION_CODE)return false
+        val b=body.findViewWithTag<Button>("update")?:return false
+        b.text="Update 1.$version downloaden"
+        b.setOnClickListener{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("$RELEASES/tag/widgets-$version")))}
+        return true
+    }
     private fun checkUpdate(){scope.launch{
         val b=body.findViewWithTag<Button>("update")?:return@launch
         try{val newer=withContext(Dispatchers.IO){
             val conn=URL("https://api.github.com/repos/dylanvroegop/studio/releases?per_page=30").openConnection() as HttpsURLConnection
             try{conn.connectTimeout=8000;conn.readTimeout=12000
                 val arr=JSONArray(conn.inputStream.bufferedReader().use{it.readText()})
-                (0 until arr.length()).map{arr.getJSONObject(it).optString("tag_name")}.mapNotNull{Regex("widgets-(\\d+)").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}.maxOrNull()
+                (0 until arr.length()).map{arr.getJSONObject(it)}.filter{!it.optBoolean("prerelease")&&!it.optBoolean("draft")}.map{it.optString("tag_name")}.mapNotNull{Regex("widgets-(\\d+)").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}.maxOrNull()
             }finally{conn.disconnect()}}
-            prefs(this@MainActivity).edit().putLong("updateCheck",System.currentTimeMillis()).apply()
+            prefs(this@MainActivity).edit().putLong("updateCheck",System.currentTimeMillis()).putInt("releaseVersion",newer?:0).apply()
             if(newer!=null&&newer>BuildConfig.VERSION_CODE){b.text="Update 1.$newer downloaden";b.setOnClickListener{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("$RELEASES/tag/widgets-$newer")))}}
             else b.text=if(newer==null)"Nog geen openbare release" else "Laatste versie geïnstalleerd"
         }catch(e:Exception){b.text="Updatecontrole opnieuw proberen"}}}

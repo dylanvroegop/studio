@@ -24,6 +24,11 @@ jobs:
       - run: npm run typecheck
       - run: node --test scripts/widget*.test.cjs scripts/finance-knab-history.test.cjs scripts/bank-cost-summary.test.cjs scripts/knab-cost-list.test.cjs
       - run: npm run test:personal-finance && npm run test:winst
+      - name: Widgetbeheer op gesloten en open Fold-scherm
+        run: |
+          npx playwright install chromium --with-deps
+          npx --yes --package esbuild@0.25.12 esbuild scripts/widget-ui-fixture.tsx --bundle --jsx=automatic --outfile="$RUNNER_TEMP/widget-ui.js"
+          node scripts/widget-ui-check.cjs "$RUNNER_TEMP/widget-ui.js"
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
@@ -97,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:

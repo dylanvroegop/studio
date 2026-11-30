@@ -17,8 +17,8 @@ const schema=z.discriminatedUnion('action',[
 ]);
 export async function management(uid:string,fresh:boolean){
  const bank=readWidgetBank(uid),fs=initFirebaseAdmin().firestore;
- const [b,snapshot,p,devices,plans]=await Promise.all([bank,buildSnapshot(uid,bank,fresh),preferences(uid).get(),listDevices(uid),fs.collection('users').doc(uid).collection('finance_simulations').select('data.name').get()]);
- return {bank:b,snapshot,prefs:p.data()??{},devices,plans:plans.docs.map(x=>({id:x.id,name:x.get('data.name')||'Scenario'}))};
+ const [b,snapshot,p,devices,plans]=await Promise.all([bank.catch(()=>null),buildSnapshot(uid,bank,fresh),preferences(uid).get(),listDevices(uid),fs.collection('users').doc(uid).collection('finance_simulations').select('data.name').get()]);
+ return {bank:b??{direct:[],savings:[],lastSync:null},bankUnavailable:!b,snapshot,prefs:p.data()??{},devices,plans:plans.docs.map(x=>({id:x.id,name:x.get('data.name')||'Scenario'}))};
 }
 export async function change(uid:string,input:unknown){
  const v=schema.safeParse(input);if(!v.success)throw new WidgetError(400,'Controleer het Knab-rekeningnummer, bedrag en datum.');
