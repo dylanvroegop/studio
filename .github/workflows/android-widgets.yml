@@ -100,13 +100,12 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [verify, web, device]
     runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
     permissions:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: android-actions/setup-android@v3
         with:
           packages: 'build-tools;35.0.0'
@@ -117,6 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="widgets-$GITHUB_RUN_NUMBER"
+          gh api -H 'Accept: application/vnd.github.raw+json' "/repos/$GITHUB_REPOSITORY/contents/android-widgets/ci/attach-signature.py?ref=$GITHUB_SHA" > attach-signature.py
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > verified-unsigned.zip
           unzip -o verified-unsigned.zip -d unsigned
           if ! gh release view "$tag" >/dev/null 2>&1; then
@@ -135,7 +135,7 @@ jobs:
             sleep 15
           done
           test "$ready" = true || { echo "::error::De productieomgeving heeft het geverifieerde buildarchief nog niet ondertekend."; exit 1; }
-          python3 android-widgets/ci/attach-signature.py unsigned/app-release-unsigned.apk proof.json Calvora-Widgets.apk
+          python3 attach-signature.py unsigned/app-release-unsigned.apk proof.json Calvora-Widgets.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Calvora-Widgets.apk
       - uses: actions/upload-artifact@v4
         with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
