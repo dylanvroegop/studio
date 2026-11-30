@@ -81,7 +81,10 @@ class CalvoraWidget:GlanceAppWidget(){
             val open=if(data==null)Intent(context,MainActivity::class.java) else link(m?.optString("path")?:SETTINGS)
             Column(GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_bg)).clickable(actionStartActivity(open)).padding(horizontal=8.dp,vertical=2.dp)){
                 Row(GlanceModifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text(if(overview)"Overzicht" else m?.optString("title")?:"Calvora",GlanceModifier.defaultWeight(),style=style(11,Color.LightGray),maxLines=1)
+                    val title=if(overview)"Overzicht" else m?.optString("title")?:"Calvora"
+                    val badge=if(old||state.startsWith("Offline"))" · oud" else ""
+                    val origin=if(!tall&&m?.optString("id")=="savings")" · "+m.optString("detail").substringBefore(" · ") else ""
+                    Text(title+origin+badge,GlanceModifier.defaultWeight(),style=style(11,Color.LightGray),maxLines=1)
                     Text("↻",GlanceModifier.clickable(actionRunCallback<RefreshAction>()).padding(horizontal=6.dp),style=style(17,Color(0xffff555c)),maxLines=1)
                 }
                 val value=if(hidden)"••••" else m?.optString("value")?:if(data==null)"Koppel Calvora" else "Kies widget"
