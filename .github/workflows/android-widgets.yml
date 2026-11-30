@@ -1,0 +1,156 @@
+name: Calvora Widgets
+on:
+  pull_request:
+    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml', 'src/**', 'scripts/widget*.test.cjs']
+  push:
+    branches: [main]
+    paths: ['android-widgets/**', '.github/workflows/android-widgets.yml']
+  workflow_dispatch:
+concurrency:
+  group: calvora-widgets-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: node --test scripts/widget*.test.cjs scripts/finance-knab-history.test.cjs scripts/bank-cost-summary.test.cjs scripts/knab-cost-list.test.cjs
+      - run: npm run test:personal-finance && npm run test:winst
+      - name: Widgetbeheer op gesloten en open Fold-scherm
+        run: |
+          npx playwright install chromium --with-deps
+          npx --yes --package esbuild@0.25.12 esbuild scripts/widget-ui-fixture.tsx --bundle --jsx=automatic --outfile="$RUNNER_TEMP/widget-ui.js"
+          node scripts/widget-ui-check.cjs "$RUNNER_TEMP/widget-ui.js"
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      archive-id: ${{ steps.archive.outputs.artifact-id }}
+    defaults:
+      run:
+        working-directory: android-widgets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease
+        env:
+          WIDGET_VERSION: ${{ github.run_number }}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm}
+      - run: npm ci --no-audit --no-fund
+        working-directory: .
+      - name: Android-signing en update-identiteit testen met tijdelijke sleutel
+        working-directory: .
+        run: |
+          apk=android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
+          node scripts/widget-signing-fixture.cjs "$apk" "$RUNNER_TEMP/proof"
+          python3 android-widgets/ci/attach-signature.py "$apk" "$RUNNER_TEMP/proof" "$RUNNER_TEMP/verified.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/verified.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Calvora-Widgets-test-APK
+          path: android-widgets/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-testverslagen
+          path: android-widgets/app/build/reports
+      - uses: actions/upload-artifact@v4
+        id: archive
+        with:
+          name: unsigned-for-release
+          path: android-widgets/app/build/outputs/apk/release/app-release-unsigned.apk
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Emulatorversnelling activeren
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: bash android-widgets/ci/device-test.sh
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [verify, web, device]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Gecontroleerd archief klaarzetten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.verify.outputs.archive-id }}
+        run: |
+          set -euo pipefail
+          tag="widgets-$GITHUB_RUN_NUMBER"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > verified-unsigned.zip
+          unzip -o verified-unsigned.zip -d unsigned
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" --title "Calvora Widgets 1.$GITHUB_RUN_NUMBER" --notes "APK wordt geverifieerd."
+          fi
+          gh release upload "$tag" verified-unsigned.zip --clobber
+      - name: Productiehandtekening ophalen en met Android SDK verifiëren
+        run: |
+          set -euo pipefail
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 60 "https://app.calvora.nl/api/widgets/release/$GITHUB_RUN_ID" -o proof.json && jq -e '.block and .sha256' proof.json >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 15
+          done
+          test "$ready" = true || { echo "::error::De productieomgeving heeft het geverifieerde buildarchief nog niet ondertekend."; exit 1; }
+          python3 android-widgets/ci/attach-signature.py unsigned/app-release-unsigned.apk proof.json Calvora-Widgets.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Calvora-Widgets.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: Calvora-Widgets, path: Calvora-Widgets.apk}
+      - name: Installatiebestand publiceren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="widgets-$GITHUB_RUN_NUMBER"
+          jq -er .certificateSha256 proof.json > signing-certificate.sha256
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft==false and .prerelease==false and (.tag_name|startswith(\"widgets-\")) and .tag_name!=\"$tag\") | .tag_name" | head -n1)
+          if [ -n "$previous" ]; then
+            mkdir -p previous-release
+            gh release download "$previous" --pattern signing-certificate.sha256 --dir previous-release
+            cmp previous-release/signing-certificate.sha256 signing-certificate.sha256
+          fi
+          gh release upload "$tag" Calvora-Widgets.apk signing-certificate.sha256 --clobber
+          gh release edit "$tag" --prerelease=false --latest --notes "Download Calvora-Widgets.apk. Koppel via Personal → Widgets."
+          gh release delete-asset "$tag" verified-unsigned.zip --yes
