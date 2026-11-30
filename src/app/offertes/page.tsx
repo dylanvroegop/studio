@@ -42,6 +42,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,7 +65,7 @@ import { createEmptyQuote } from '@/lib/firestore-actions';
 import { calculateQuoteTotals, normalizeDataJson, QuoteSettings as QuoteCalculationSettings } from '@/lib/quote-calculations';
 import { getEffectiveQuoteStatus, invoiceImpliesAccepted } from '@/lib/quote-status';
 import { buildGoogleMapsDirectionsUrl, openGoogleMapsDirections, resolveQuoteProjectAddress } from '@/lib/maps';
-import { useQuoteWorkedHours } from '@/hooks/useQuoteWorkedHours';
+import { useQuoteWorkedHours, type QuoteWorkedHours } from '@/hooks/useQuoteWorkedHours';
 import { formatHoursCompact } from '@/lib/quote-time-summary';
 import type { QuoteWithAddress } from '@/lib/tracking-analysis';
 import type { InvoiceStatus, Quote } from '@/lib/types';
@@ -222,6 +223,45 @@ function QuoteAmounts({ amount, profit }: { amount: number; profit?: number }) {
         <span className="min-w-0 truncate text-xs font-semibold text-emerald-400 min-[375px]:text-sm" title={`Winst ${profitLabel}`}>
           <span className="sr-only">Winst </span>{profitLabel}
         </span>
+      )}
+    </div>
+  );
+}
+
+function QuoteHoursPopover({ hours }: { hours?: QuoteWorkedHours }) {
+  return (
+    <div className="ml-auto h-7 w-8 shrink-0">
+      {hours && hours.workedHours > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-8 text-emerald-300"
+              aria-label="Gewerkte uren"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <Clock3 className="h-4 w-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="space-y-1 p-3 tabular-nums"
+            aria-label="Gewerkte uren"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="text-sm font-semibold text-emerald-300">
+              {formatHoursCompact(hours.workedHours)} gewerkt
+            </div>
+            {hours.onsiteMinutes + hours.travelMinutes + hours.supplierMinutes > 0 && (
+              <div className="text-xs text-muted-foreground">
+                Locatie {formatHoursCompact(hours.onsiteMinutes / 60)} · Reis {formatHoursCompact(hours.travelMinutes / 60)} · Leverancier {formatHoursCompact(hours.supplierMinutes / 60)}
+                {hours.unallocatedMinutes > 0 && ` · Niet ingedeeld ${formatHoursCompact(hours.unallocatedMinutes / 60)}`}
+              </div>
+            )}
+          </PopoverContent>
+        </Popover>
       )}
     </div>
   );
@@ -2061,8 +2101,6 @@ export default function OffertesPage() {
                   isArchived,
                   supplierMaterialRequestQuoteIds.has(q.id),
                 );
-                const todaySummary = workedHoursByQuoteId[q.id];
-                const todayWorkedHours = todaySummary?.workedHours || 0;
                 const routeDestinationAddress = resolveQuoteProjectAddress(q);
                 const routeMapsUrl = buildGoogleMapsDirectionsUrl(routeDestinationAddress);
 
@@ -2078,7 +2116,7 @@ export default function OffertesPage() {
                     tabIndex={0}
                     onClick={() => router.push(`/offertes/${q.id}`)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault();
                         router.push(`/offertes/${q.id}`);
                       }
@@ -2087,6 +2125,7 @@ export default function OffertesPage() {
                     <div className="relative z-10 space-y-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <div className="truncate text-[15px] font-bold text-foreground">{klant}</div>
+                        <QuoteHoursPopover hours={workedHoursByQuoteId[q.id]} />
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/70">
                         <span className="truncate">{nrLabel}</span>
@@ -2094,20 +2133,7 @@ export default function OffertesPage() {
                         <span>{werkbesprekingDateTimeLabel || (datum ? format(datum, 'd MMM yyyy', { locale: nl }) : '—')}</span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-0.5 tabular-nums">
-                          {todayWorkedHours > 0 ? (
-                            <>
-                              <div className="flex items-center gap-1.5 text-sm font-semibold text-emerald-300">
-                                <Clock3 className="h-3.5 w-3.5" />
-                                {formatHoursCompact(todayWorkedHours)} gewerkt
-                              </div>
-                              {(todaySummary.onsiteMinutes + todaySummary.travelMinutes + todaySummary.supplierMinutes) > 0 ? (
-                                <div className="text-[10px] text-muted-foreground">
-                                  Locatie {formatHoursCompact(todaySummary.onsiteMinutes / 60)} · Reis {formatHoursCompact(todaySummary.travelMinutes / 60)} · Leverancier {formatHoursCompact(todaySummary.supplierMinutes / 60)}{todaySummary.unallocatedMinutes > 0 ? ` · Niet ingedeeld ${formatHoursCompact(todaySummary.unallocatedMinutes / 60)}` : ''}
-                                </div>
-                              ) : null}
-                            </>
-                          ) : null}
+                        <div className="min-w-0 flex-1">
                           <QuoteAmounts amount={totaal} profit={profitByQuoteId[q.id]} />
                         </div>
                         <div className="relative z-20 flex shrink-0 items-center gap-1">
@@ -2246,9 +2272,6 @@ export default function OffertesPage() {
                   isArchived,
                   supplierMaterialRequestQuoteIds.has(q.id),
                 );
-                const todaySummary = workedHoursByQuoteId[q.id];
-                const todayWorkedHours = todaySummary?.workedHours || 0;
-
                 return (
                   <div
                     key={`desktop-${q.id}`}
@@ -2261,19 +2284,20 @@ export default function OffertesPage() {
                     tabIndex={0}
                     onClick={() => router.push(`/offertes/${q.id}`)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault();
                         router.push(`/offertes/${q.id}`);
                       }
                     }}
                   >
                     <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 flex-1 pointer-events-none">
+                      <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-2">
                           <div className="truncate text-base font-bold text-foreground sm:text-lg">{klant}</div>
                           <span className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium', statusStyles.badgeClass)}>
                             {statusStyles.label}
                           </span>
+                          <QuoteHoursPopover hours={workedHoursByQuoteId[q.id]} />
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground/70 sm:text-sm">
                           <span className="truncate">{nrLabel}</span>
@@ -2287,19 +2311,6 @@ export default function OffertesPage() {
 
                       <div className="relative z-20 flex items-center gap-1 sm:gap-4">
                         <div className="w-56 shrink-0 text-right">
-                          {todayWorkedHours > 0 ? (
-                            <>
-                              <div className="mb-0.5 flex items-center justify-end gap-1.5 text-sm font-semibold tabular-nums text-emerald-300">
-                                <Clock3 className="h-3.5 w-3.5" />
-                                {formatHoursCompact(todayWorkedHours)} gewerkt
-                              </div>
-                              {(todaySummary.onsiteMinutes + todaySummary.travelMinutes + todaySummary.supplierMinutes) > 0 ? (
-                                <div className="mb-1 text-[10px] text-muted-foreground">
-                                  Locatie {formatHoursCompact(todaySummary.onsiteMinutes / 60)} · Reis {formatHoursCompact(todaySummary.travelMinutes / 60)} · Leverancier {formatHoursCompact(todaySummary.supplierMinutes / 60)}{todaySummary.unallocatedMinutes > 0 ? ` · Niet ingedeeld ${formatHoursCompact(todaySummary.unallocatedMinutes / 60)}` : ''}
-                                </div>
-                              ) : null}
-                            </>
-                          ) : null}
                           <QuoteAmounts amount={totaal} profit={profitByQuoteId[q.id]} />
                         </div>
 
