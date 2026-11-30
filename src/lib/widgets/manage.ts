@@ -49,7 +49,7 @@ export async function change(uid:string,input:unknown){
    result=await db.from('widget_transfer_reviews').insert({user_id:owner,source_iban:a.source,source_ref:a.ref,iban:a.decision==='ignore'?null:a.iban,anchor:a.epoch,include:a.decision==='include'});
    if(result.error?.code==='23505'){
      const old=await db.from('widget_transfer_reviews').select('anchor').eq('user_id',owner).eq('source_iban',a.source).eq('source_ref',a.ref).single();
-     if(old.data&&old.data.anchor!==a.epoch)result=await db.from('widget_transfer_reviews').update({iban:a.decision==='ignore'?null:a.iban,anchor:a.epoch,include:a.decision==='include'}).eq('user_id',owner).eq('source_iban',a.source).eq('source_ref',a.ref).eq('anchor',old.data.anchor).select().single();
+     if(old.data&&old.data.anchor!==a.epoch)result=await db.from('widget_transfer_reviews').update({iban:a.decision==='ignore'?null:a.iban,anchor:a.epoch,include:a.decision==='include'}).eq('user_id',owner).eq('source_iban',a.source).eq('source_ref',a.ref).eq('anchor',String(old.data.anchor)).select().single();
    }
  }
  if(result?.error)throw new WidgetError(result.error.code==='23505'?409:503,result.error.code==='23505'?'Dit gegeven bestaat al.':'Opslaan mislukt. Probeer opnieuw.');
