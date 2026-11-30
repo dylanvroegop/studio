@@ -9,6 +9,7 @@ export function validIban(s: string) {
   const expanded = (s.slice(4)+s.slice(0,4)).replace(/[A-Z]/g,c=>String(c.charCodeAt(0)-55));
   return [...expanded].reduce((r,n)=>(r*10+Number(n))%97,0)===1;
 }
+export function validSavingsNumber(value:string){ return /^\d{8}$/.test(value)||validIban(value); }
 export function calculateSavings(account: SavingsAccount, entries: Entry[], bookings: Booking[], reviews: Review[]) {
   const history = entries.filter(e=>e.iban===account.iban).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
   const anchor = history.filter(e=>e.kind==='afstemming').at(-1);

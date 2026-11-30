@@ -7,7 +7,8 @@ import {calculateSavings,dayNL,normalizeIban,type Booking,type SavingsAccount,ty
 function booking(source:string,t:FinanceBankTransaction):Booking {
   const raw=(t.raw??{}) as Record<string,any>;
   const party=(t.amount<0?raw.creditor_account:raw.debtor_account)??{};
-  const other=normalizeIban(String(t.counterparty_iban||party.iban||''));
+  const number=String(party.other?.identification??'').trim();
+  const other=normalizeIban(String(t.counterparty_iban||party.iban||(/^\d{8}$/.test(number)?number:'')));
   const time=String(raw.booking_date_time||'');
   const at=/T.*(?:Z|[+-]\d\d:\d\d)$/.test(time)&&Number.isFinite(Date.parse(time))?new Date(time).toISOString():'';
   const ref=raw.entry_reference?'entry:'+raw.entry_reference:raw.transaction_id?'tx:'+raw.transaction_id:'row:'+t.id;

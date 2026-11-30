@@ -72,7 +72,10 @@ export async function buildSnapshot(uid:string,bankInput?:Promise<WidgetBank>,fr
   add('tasks','Taken vandaag',tasks?.[0]?.next??(tasks?'Geen taken':'Niet beschikbaar'),tasks?.slice(1,4).map(x=>x.next).join(' · ')||'Vision · volgende acties met einddatum vandaag','/vision');
   add('goals','Persoonlijke doelen',goals?.[0]?.title??(goals?'Geen doelen':'Niet beschikbaar'),goals?.slice(1,4).map(x=>x.title).join(' · ')||'Vision','/vision',false,{progress:goals?.length?goals[0].progress/100:undefined});
   add('countdown','Aftellen',prefs.date?String(Math.ceil((Date.parse(prefs.date)-Date.parse(today))/86400000))+' dagen':'Kies een datum',prefs.date||'',settingsPath);
-  add('nutrition','Voeding vandaag','Geen dagplanning','Voedingsmodule niet beschikbaar op main',settingsPath);
+  const mealDoc=await db.collection('users').doc(uid).collection('voeding').doc(today).get().catch(()=>null);
+  const meals=mealDoc?.get('meals'),store=mealDoc?.get('store');
+  const hasMeals=Array.isArray(meals)&&meals.length>0&&meals.every(x=>typeof x==='string');
+  add('nutrition','Voeding vandaag',hasMeals?String(store||'Dagplanning'):'Geen dagplanning',hasMeals?meals.map((x:string,i:number)=>(['Ontbijt','Lunch','Avondeten','Tussendoor'][i]??'Maaltijd')+' · '+x).join(' / '):'Geen opgeslagen plan voor vandaag',hasMeals?'/personal-finance/voeding':settingsPath);
   return {generatedAt:new Date().toISOString(),defaultMetric:prefs.defaultMetric||'savings',hideAmounts:!!prefs.hideAmounts,items};
 }
 export function forDevice(s:Awaited<ReturnType<typeof buildSnapshot>>){

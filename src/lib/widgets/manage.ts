@@ -5,8 +5,8 @@ import {deriveBankUserId} from '@/lib/bank-user-id';
 import {preferences,createPairCode,revoke,listDevices,WidgetError} from './devices';
 import {readWidgetBank} from './bank';
 import {buildSnapshot} from './snapshot';
-import {validIban,normalizeIban} from './savings';
-const iban=z.string().transform(normalizeIban).refine(validIban),name=z.string().trim().min(1).max(80);
+import {validSavingsNumber,normalizeIban} from './savings';
+const iban=z.string().transform(normalizeIban).refine(validSavingsNumber),name=z.string().trim().min(1).max(80);
 const cents=z.number().int().min(-1e12).max(1e12),at=z.string().datetime().refine(v=>Date.parse(v)<=Date.now());
 const schema=z.discriminatedUnion('action',[
  z.object({action:z.literal('pair')}),z.object({action:z.literal('revoke'),id:z.string().regex(/^[a-f0-9]{64}$/)}),
@@ -21,7 +21,7 @@ export async function management(uid:string,fresh:boolean){
  return {bank:b,snapshot,prefs:p.data()??{},devices,plans:plans.docs.map(x=>({id:x.id,name:x.get('data.name')||'Scenario'}))};
 }
 export async function change(uid:string,input:unknown){
- const v=schema.safeParse(input);if(!v.success)throw new WidgetError(400,'Controleer IBAN, bedrag en datum.');
+ const v=schema.safeParse(input);if(!v.success)throw new WidgetError(400,'Controleer het Knab-rekeningnummer, bedrag en datum.');
  const a=v.data,owner=deriveBankUserId(uid);
  if(a.action==='pair')return createPairCode(uid);
  if(a.action==='revoke'){await revoke(uid,a.id);return {}}

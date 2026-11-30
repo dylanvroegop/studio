@@ -54,7 +54,7 @@ export default function WidgetSettings({user}:{user:Pick<User,'getIdToken'>}){
  <details><summary>Transactiegeschiedenis ({s.history.length})</summary><ol className="max-h-72 overflow-auto text-sm">{s.history.map((x,i)=><li key={i} className="flex justify-between gap-2 border-b border-white/10 py-1"><span>{x.at.length===10?x.at:when(x.at)} · {x.label}</span><span className={x.cents>0?'text-green-400':''}>{euros(x.cents)}</span></li>)}</ol></details>
  </div></details>)}
  <details open={!data.bank.savings.length}><summary>Spaarrekening toevoegen</summary><form className={form+' mt-3'} onSubmit={e=>submit(e,d=>({action:'add',iban:d.get('iban'),name:d.get('name'),at:time(d.get('at')),cents:cents(d.get('amount'))}),true)}>
- <Field label="Naam"><input className={field} name="name" required maxLength={80}/></Field><Field label="Knab-IBAN"><input className={field} name="iban" autoCapitalize="characters" required/></Field>
+ <Field label="Naam"><input className={field} name="name" required maxLength={80}/></Field><Field label="Knab-IBAN of 8-cijferig spaarnummer"><input className={field} name="iban" autoCapitalize="characters" required/></Field>
  <Field label="Beginsaldo (€)"><input className={field} name="amount" type="number" step=".01" required/></Field><Field label="Peildatum en tijd"><input className={field} name="at" type="datetime-local" defaultValue={localNow()} required/></Field>
  <button className={primary} disabled={busy}>Spaarrekening toevoegen</button></form></details></div>
  <div className={panel}><h3 className="flex items-center gap-2 font-semibold"><Smartphone size={18}/>Apparaten</h3>
