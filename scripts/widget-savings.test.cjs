@@ -42,3 +42,10 @@ test('achtcijferig Knab-spaarnummer en historische saldoveranderingen',()=>{
  const result=calculateSavings({...account,iban:'01234567'},[],[{...row,other:'01234567'}],[]);
  assert.deepEqual(result.trend,[100,107.15]);
 });
+test('gecorrigeerd beginsaldo laat oude peildagbeslissingen opnieuw beoordelen',()=>{
+ const revised={...account,opening_revision:'new',opening_cents:5000};
+ const previous={kind:'oud_beginsaldo',iban:account.iban,cents:10000,id:'old',at:'2026-11-05T12:00:00Z',note:''};
+ const sameDay={...row,day:'2026-11-01'};
+ const result=calculateSavings(revised,[previous],[sameDay],[review]);
+ assert.equal(result.cents,5000);assert.equal(result.pending.length,1);assert.equal(result.history.length,2);
+});

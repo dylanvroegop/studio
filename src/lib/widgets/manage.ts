@@ -10,6 +10,7 @@ const iban=z.string().transform(normalizeIban).refine(validSavingsNumber),name=z
 const cents=z.number().int().min(-1e12).max(1e12),at=z.string().datetime().refine(v=>Date.parse(v)<=Date.now());
 const schema=z.discriminatedUnion('action',[
  z.object({action:z.literal('pair')}),z.object({action:z.literal('revoke'),id:z.string().regex(/^[a-f0-9]{64}$/)}),
+ z.object({action:z.literal('opening'),iban,id:z.string().uuid(),revision:z.string().uuid(),at,cents}),
  z.object({action:z.literal('add'),iban,name,cents,at}),z.object({action:z.literal('account'),iban,name,archived:z.boolean()}),
  z.object({action:z.literal('entry'),iban,id:z.string().uuid(),kind:z.enum(['afstemming','rente','correctie']),cents,at,note:z.string().max(200)}),
  z.object({action:z.literal('review'),iban,source:z.string().max(34),ref:z.string().min(1).max(600),decision:z.enum(['include','opening','ignore']),epoch:z.string().max(40)}),
@@ -27,6 +28,12 @@ export async function change(uid:string,input:unknown){
  if(a.action==='revoke'){await revoke(uid,a.id);return {}}
  if(a.action==='settings'){const {action,...prefs}=a;await preferences(uid).set(prefs,{merge:true});return {}}
  let result;
+ if(a.action==='opening'){
+   const rpc=await db.rpc('widget_correct_opening',{owner_id:owner,account_number:a.iban,expected_revision:a.revision,request_id:a.id,new_cents:a.cents,new_time:a.at});
+   if(rpc.error)throw new WidgetError(503,'Beginsaldo kon niet worden gecorrigeerd.');
+   if(!rpc.data)throw new WidgetError(409,'Het beginsaldo is elders gewijzigd. Ververs de gegevens.');
+   return {};
+ }
  if(a.action==='add'){
    const bank=await readWidgetBank(uid);
    if(bank.direct.some(x=>x.iban===a.iban&&!x.savings))throw new WidgetError(409,'Dit IBAN is een gekoppelde betaalrekening.');

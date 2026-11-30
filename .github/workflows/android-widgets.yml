@@ -144,6 +144,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="widgets-$GITHUB_RUN_NUMBER"
-          gh release upload "$tag" Calvora-Widgets.apk --clobber
+          jq -er .certificateSha256 proof.json > signing-certificate.sha256
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft==false and .prerelease==false and (.tag_name|startswith(\"widgets-\")) and .tag_name!=\"$tag\") | .tag_name" | head -n1)
+          if [ -n "$previous" ]; then
+            mkdir -p previous-release
+            gh release download "$previous" --pattern signing-certificate.sha256 --dir previous-release
+            cmp previous-release/signing-certificate.sha256 signing-certificate.sha256
+          fi
+          gh release upload "$tag" Calvora-Widgets.apk signing-certificate.sha256 --clobber
           gh release edit "$tag" --prerelease=false --latest --notes "Download Calvora-Widgets.apk. Koppel via Personal → Widgets."
           gh release delete-asset "$tag" verified-unsigned.zip --yes

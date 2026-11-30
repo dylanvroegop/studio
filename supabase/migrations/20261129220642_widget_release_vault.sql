@@ -1,0 +1,1 @@
+-- Gereserveerde historische migratie. De APK-ondertekenaar gebruikt uitsluitend Firestore op de server.

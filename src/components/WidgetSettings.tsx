@@ -8,7 +8,7 @@ type Prefs={goal?:number;date?:string;defaultMetric?:string;hideAmounts?:boolean
 type Overview={bank:WidgetBank;bankUnavailable?:boolean;snapshot:{items:Metric[];generatedAt:string};prefs:Prefs;devices:{id:string;name:string;lastSeen:number;revoked:boolean;expires:number}[];plans:{id:string;name:string}[]};
 const euros=(c:number)=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(c/100);
 const when=(v:string|number|null)=>v?new Date(v).toLocaleString('nl-NL'):'Nog niet gesynchroniseerd';
-function localNow(){const d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+function localNow(v?:string){const d=v?new Date(v):new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
 const time=(v:FormDataEntryValue|null)=>new Date(String(v)).toISOString();
 const cents=(v:FormDataEntryValue|null)=>Math.round(Number(String(v).replace(',','.'))*100);
 const field='min-w-0 w-full rounded-md border border-white/25 bg-neutral-950 p-2 text-white';
@@ -31,7 +31,7 @@ export default function WidgetSettings({user}:{user:Pick<User,'getIdToken'>}){
  }
  function submit(e:FormEvent<HTMLFormElement>,build:(d:FormData)=>Record<string,unknown>,reset=false){
    e.preventDefault();const target=e.currentTarget,payload=build(new FormData(target));
-   if(payload.action==='entry'){const encoded=JSON.stringify(payload);if(target.dataset.payload!==encoded){target.dataset.payload=encoded;target.dataset.request=crypto.randomUUID()}payload.id=target.dataset.request}
+   if(payload.action==='entry'||payload.action==='opening'){const encoded=JSON.stringify(payload);if(target.dataset.payload!==encoded){target.dataset.payload=encoded;target.dataset.request=crypto.randomUUID()}payload.id=target.dataset.request}
    void save(payload,reset?()=>{target.reset();delete target.dataset.payload}:undefined);
  }
  return <section className="space-y-4 text-white"><header className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-2xl font-bold">Widgets</h2><div className="flex flex-wrap gap-2">
@@ -47,6 +47,9 @@ export default function WidgetSettings({user}:{user:Pick<User,'getIdToken'>}){
  <div className="mt-3 space-y-4"><p className="break-all text-sm">{s.iban}</p>
  <form className={form} onSubmit={e=>submit(e,d=>({action:'account',iban:s.iban,name:d.get('name'),archived:d.has('archived')}))}>
  <Field label="Rekeningnaam"><input className={field} name="name" defaultValue={s.name} maxLength={80} required/></Field><label className="self-end"><input name="archived" type="checkbox" defaultChecked={s.archived}/> Archiveren</label><button disabled={busy} className={secondary}>Rekening opslaan</button></form>
+ <details><summary>Beginsaldo en peiltijd corrigeren</summary><form key={s.opening_revision} className={form+' mt-2'} onSubmit={e=>submit(e,d=>({action:'opening',iban:s.iban,revision:s.opening_revision,cents:cents(d.get('opening')),at:time(d.get('start'))}))}>
+ <Field label="Gecorrigeerd beginsaldo (€)"><input className={field} name="opening" type="number" step=".01" defaultValue={s.opening_cents/100} required/></Field>
+ <Field label="Gecorrigeerde peiltijd"><input className={field} name="start" type="datetime-local" defaultValue={localNow(s.opening_at)} required/></Field><button className={secondary} disabled={busy}>Beginsaldo corrigeren</button></form></details>
  <form className={form} onSubmit={e=>submit(e,d=>({action:'entry',iban:s.iban,kind:d.get('kind'),cents:cents(d.get('amount')),at:time(d.get('at')),note:d.get('note')}),true)}>
  <Field label="Boeking"><select className={field} name="kind"><option value="afstemming">Afstemmen op werkelijk saldo</option><option value="rente">Rente bijschrijven</option><option value="correctie">Correctie (+ / −)</option></select></Field>
  <Field label="Bedrag (€)"><input className={field} type="number" step=".01" name="amount" required/></Field><Field label="Peildatum en tijd"><input className={field} type="datetime-local" name="at" defaultValue={localNow()} required/></Field>

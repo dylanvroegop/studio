@@ -1,5 +1,5 @@
-export interface SavingsAccount { iban: string; name: string; opening_cents: number; opening_at: string; archived: boolean }
-export interface Entry { id: string; iban: string; kind: 'rente'|'correctie'|'afstemming'; cents: number; at: string; note: string }
+export interface SavingsAccount { iban: string; name: string; opening_cents: number; opening_at: string; archived: boolean; opening_revision?:string }
+export interface Entry { id: string; iban: string; kind: 'rente'|'correctie'|'afstemming'|'oud_beginsaldo'; cents: number; at: string; note: string }
 export interface Review { source_iban: string; source_ref: string; iban: string|null; anchor: string; include: boolean }
 export interface Booking { source: string; ref: string; other: string; cents: number; day: string; at: string; currency: string; hint: boolean; label: string }
 export const dayNL = (date: Date) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(date);
@@ -12,17 +12,17 @@ export function validIban(s: string) {
 export function validSavingsNumber(value:string){ return /^\d{8}$/.test(value)||validIban(value); }
 export function calculateSavings(account: SavingsAccount, entries: Entry[], bookings: Booking[], reviews: Review[]) {
   const history = entries.filter(e=>e.iban===account.iban).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
-  const anchor = history.filter(e=>e.kind==='afstemming').at(-1);
-  const at = anchor?.at ?? account.opening_at, epoch = anchor?.id ?? 'opening';
+  const anchor = history.filter(e=>e.kind==='afstemming' && Date.parse(e.at)>=Date.parse(account.opening_at)).at(-1);
+  const at = anchor?.at ?? account.opening_at, epoch = anchor?.id ?? account.opening_revision ?? 'opening';
   const day = dayNL(new Date(at));
   let cents = Number(anchor?.cents ?? account.opening_cents);
   const movements = [{at:account.opening_at, cents:Number(account.opening_cents), label:'Beginsaldo'}];
   for (const e of history) {
-    movements.push({at:e.at, cents:Number(e.cents), label:e.kind + (e.note ? ' · '+e.note : '')});
-    if (e.kind!=='afstemming' && Date.parse(e.at)>Date.parse(at)) cents+=Number(e.cents);
+    movements.push({at:e.at, cents:Number(e.cents), label:(e.kind==='oud_beginsaldo'?'Oud beginsaldo':e.kind) + (e.note ? ' · '+e.note : '')});
+    if ((e.kind==='correctie'||e.kind==='rente') && Date.parse(e.at)>Date.parse(at)) cents+=Number(e.cents);
   }
   const decisions = new Map(reviews.map(r=>[JSON.stringify([r.source_iban,r.source_ref]),r]));
-  const deltas = history.filter(e=>e.kind!=='afstemming' && Date.parse(e.at)>Date.parse(at)).map(e=>({at:e.at,cents:Number(e.cents)}));
+  const deltas = history.filter(e=>(e.kind==='correctie'||e.kind==='rente') && Date.parse(e.at)>Date.parse(at)).map(e=>({at:e.at,cents:Number(e.cents)}));
   const pending: Booking[] = [];
   const seen = new Set<string>();
   for (const b of bookings) {
