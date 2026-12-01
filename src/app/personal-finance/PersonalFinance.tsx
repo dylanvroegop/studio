@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFirestore, useUser } from '@/firebase';
 import { parseScenarioAmount } from '@/lib/bank-cost-scenario';
 
@@ -234,8 +235,11 @@ function TravelBudget({ firestore, uid }: { firestore: Firestore; uid: string })
   );
 }
 
+const needScoreSchema = z.number().int().min(1).max(10).nullish();
+const needScores = Array.from({ length: 10 }, (_, index) => index + 1);
 const hierarchySchema = z.array(z.object({
   id: z.string(), name: z.string(), meaning: z.string().optional(), essay: z.string().optional(),
+  universalNeedScore: needScoreSchema,
 }));
 type RankedValue = z.infer<typeof hierarchySchema>[number];
 const startingValues = [
@@ -343,7 +347,7 @@ function ValuesPanel({ firestore, uid }: { firestore: Firestore; uid: string }) 
     if (await update(items => {
       if (!editing) return [...items, item];
       if (!items.some(row => row.id === editing)) throw new Error('removed');
-      return items.map(row => row.id === editing ? item : row);
+      return items.map(row => row.id === editing ? { ...row, ...item } : row);
     })) {
       setName('');
       setMeaning('');
@@ -360,6 +364,14 @@ function ValuesPanel({ firestore, uid }: { firestore: Firestore; uid: string }) 
       if (from >= 0 && to >= 0 && to < items.length)
         [items[from], items[to]] = [items[to], items[from]];
       return items;
+    });
+  }
+
+  function rateNeed(id: string, selection: string) {
+    void update(items => {
+      const score = needScoreSchema.parse(selection === 'unrated' ? null : Number(selection));
+      if (!items.some(row => row.id === id)) throw new Error('removed');
+      return items.map(row => row.id === id ? { ...row, universalNeedScore: score } : row);
     });
   }
 
@@ -388,6 +400,20 @@ function ValuesPanel({ firestore, uid }: { firestore: Firestore; uid: string }) 
         }}><Trash2 size={16}/></Button>
       </div>
       {row.meaning && <p className="w-full whitespace-pre-wrap break-words text-sm">{row.meaning}</p>}
+      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
+        <Label htmlFor={'need-score-' + row.id}>Universele menselijke behoefte</Label>
+        <Select value={String(row.universalNeedScore ?? 'unrated')} disabled={busy} onValueChange={value => rateNeed(row.id, value)}>
+          <SelectTrigger id={'need-score-' + row.id} className="w-auto gap-2" aria-label={'Universele menselijke behoefte volgens jou voor ' + row.name}>
+            <SelectValue>{row.universalNeedScore == null ? 'Geen score' : row.universalNeedScore + ' / 10'}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unrated">Geen score</SelectItem>
+            {needScores.map(score => <SelectItem key={score} value={String(score)}>
+              {score}{score === 1 && ' · Nauwelijks'}{score === 10 && ' · Heel sterk'}
+            </SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
       {row.essay && <details className="w-full text-sm"><summary className="cursor-pointer">Mijn reflectie</summary><p className="mt-2 whitespace-pre-wrap break-words">{row.essay}</p></details>}
     </li>)}</ol>
   </CardContent></Card>;
