@@ -1711,7 +1711,7 @@ function KostenPageContent({ viewMode }: { viewMode: KostenView }) {
               depositsRef={cashDepositDetails} onDepositsLoaded={setCashDeposits} onPurchaseSaved={refreshCostsAfterChange} />
           ) : null}
 
-          {viewMode === 'totalen' ? <KostenTotalenTab key={startDate} startDate={startDate} onStartDateChange={changeStartDate} costs={costs} privateCredits={privateCredits} cashDeposits={cashDeposits} onManageCashDeposits={() => {
+          {viewMode === 'totalen' ? <KostenTotalenTab key={startDate} iban={loadedKnabIban || requestedIban} startDate={startDate} onStartDateChange={changeStartDate} costs={costs} privateCredits={privateCredits} cashDeposits={cashDeposits} onManageCashDeposits={() => {
             const details = cashDepositDetails.current;
             if (!details) return;
             details.open = true;
