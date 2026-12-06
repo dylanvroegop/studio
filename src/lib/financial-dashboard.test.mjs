@@ -12,3 +12,10 @@ test("interne transfer, privé-opname en aflossing geen operationele kosten", ()
 test("onbekende btw, dubbele rij en foutieve allocatie", ()=>{const row={id:'a',category:'materiaal',amount_incl_btw:121};let r=summarizeExpenses([row,row],[]);eq(r.gross,121);eq(r.duplicates,1);eq(r.operating,null);r=summarizeExpenses([{...row,category_allocations:[{category:'materiaal',amount_incl_btw:100}]}],[]);eq(r.allocationIssues,1);eq(r.delta,0);eq(r.groups.overig.gross,121);});
 test("onbekende factuurbedragen niet als nul", ()=>{const r=summarizeInvoices([{id:'a',issued:true,date:'2026-06-10',gross:121,net:null,vat:null,open:121,payments:[],paymentsComplete:true}],'2026-06-01','2026-06-30');eq(r.gross,121);eq(r.revenue,null);eq(r.received,0);eq(r.open,121);});
 test("weekdagen exact, uitval en tijd", ()=>{const s=makeScenario('C','');s.start='2026-12-01';s.end='2026-12-07';s.weekdays=[1,3,5];s.outage=25;s.extraHours=2;const p=simulate(s);eq(p.nominalDays,3);eq(p.billable,22.5);eq(p.totalHours,27);eq(p.revenue,1350);});
+
+import {dashboardTime} from './financial-dashboard.mjs';
+test('GPS en ongespecificeerde handmatige uren op dezelfde dag niet dubbel tellen',()=>{
+ const d=dashboardTime([{id:'g',source:'gps_tracking_confirm',work_date:'2026-06-01',exact_minutes:480,onsite_minutes:360,supplier_stop_minutes:30,outbound_travel_minutes:90,start_time:'08:00',end_time:'16:00'},{id:'m',source:'manual',work_date:'2026-06-01',worked_hours:8},{id:'m2',source:'manual',work_date:'2026-06-02',worked_hours:4}]);
+ eq(d.days['2026-06-01'].total,null);eq(d.days['2026-06-01'].overlap,true);eq(d.days['2026-06-02'].total,240);
+});
+test('bevestigde btw-afdracht en niet aftrekbare kosten afzonderlijk',()=>{const r=summarizeExpenses([{id:'a',category:'overig',amount_incl_btw:100},{id:'b',category:'boetes',amount_incl_btw:50}],[],{a:{kind:'vatPayment'},b:{kind:'nonDeductible',deductibleVat:0}});eq(r.vatPaid,100);eq(r.operating,50);eq(r.nonDeductible,50);});
