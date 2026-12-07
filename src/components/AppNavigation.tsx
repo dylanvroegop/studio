@@ -110,6 +110,13 @@ const BASE_NAV_ITEMS: NavigationItem[] = [
         iconColorClassActive: 'text-emerald-300',
     },
     {
+        href: '/aannemer',
+        label: 'Aannemer',
+        icon: ClipboardList,
+        iconColorClass: 'text-amber-400',
+        iconColorClassActive: 'text-amber-300',
+    },
+    {
         href: '/klantgesprekken',
         label: 'Klantgesprekken',
         icon: Mic,

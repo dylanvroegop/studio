@@ -301,6 +301,10 @@ export default function FactuurDetailPage() {
           setLoading(false);
           return;
         }
+        if (snap.data()?.contractorInvoice && snap.data()?.userId === user.uid) {
+          router.replace('/aannemer/factuur/' + snap.id);
+          return;
+        }
         setInvoice({ ...(snap.data() as any), id: snap.id } as Invoice);
         setLoading(false);
       },

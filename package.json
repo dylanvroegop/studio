@@ -30,7 +30,8 @@
     "test:meetings": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' src/scripts/run-client-meetings-tests.ts",
     "test:meetings:recorder": "node scripts/test-client-meeting-recorder.cjs",
     "intake:worker": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' scripts/client-intake-worker.ts",
-    "test:personal-finance": "node --test src/lib/finance/planner.test.cjs"
+    "test:personal-finance": "node --test src/lib/finance/planner.test.cjs",
+    "test:contractor": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\",\"moduleResolution\":\"node\"}' src/scripts/run-contractor-tests.ts"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "1.2.3",
