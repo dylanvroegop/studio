@@ -24,7 +24,12 @@ export const contractorDaySchema = z.object({
   hours: z.number().min(0).max(24), kmOut: z.number().min(0).max(2000),
   kmDay: z.number().min(0).max(2000), kmBack: z.number().min(0).max(2000),
   note: text(300), source: z.enum(['manual', 'gps']),
-}).refine(v => !v.start || !v.end || v.end > v.start, 'Eindtijd moet na de begintijd liggen');
+  projectHours: z.record(id, z.number().min(0).max(24)).optional(),
+}).refine(v => !v.start || !v.end || v.end > v.start, 'Eindtijd moet na de begintijd liggen')
+  .superRefine((day, ctx) => {
+    const issue = projectHoursIssue(day);
+    if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['projectHours'], message: issue });
+  });
 export const contractorTaskSchema = z.object({
   id, projectId: id, text: text(300).min(1), done: z.boolean(), date,
 });
@@ -105,6 +110,37 @@ export function hoursFromTimes(start: string, end: string, breaks: number): numb
   const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
   return round(Math.max(0, minutes(end) - minutes(start) - breaks) / 60);
 }
+// A missing allocation is valid for older days; never invent their project split.
+export function projectHoursTotal(hours: Record<string, number>): number {
+  return round(Object.values(hours).reduce((sum, h) => sum + h, 0));
+}
+export function projectHoursIssue(day: { projectIds: string[]; hours: number; projectHours?: Record<string, number> }): string | null {
+  if (day.projectHours === undefined) return null;
+  const keys = Object.keys(day.projectHours);
+  if (!day.projectIds.length || keys.length !== day.projectIds.length ||
+      day.projectIds.some(projectId => !Object.prototype.hasOwnProperty.call(day.projectHours, projectId))) {
+    return 'Vul de uren van ieder geselecteerd project in.';
+  }
+  if (Math.abs(projectHoursTotal(day.projectHours) - round(day.hours)) > 0.00001) {
+    return 'De uren per project moeten samen gelijk zijn aan de factureerbare daguren.';
+  }
+  return null;
+}
+// Largest-remainder allocation in hundredths of an hour: exact sum, no rounding drift.
+// Weights are measured GPS durations (including the gap before the next project).
+export function distributeProjectHours(projectIds: string[], weights: Record<string, number>, total: number): Record<string, number> {
+  const cents = Math.round(Math.max(0, Math.min(24, total)) * 100);
+  const sum = projectIds.reduce((n, projectId) => n + Math.max(0, weights[projectId] || 0), 0);
+  if (!projectIds.length || (sum === 0 && cents > 0)) return {};
+  const shares = projectIds.map((projectId, index) => {
+    const exact = sum ? Math.max(0, weights[projectId] || 0) / sum * cents : 0;
+    return { projectId, index, cents: Math.floor(exact), fraction: exact - Math.floor(exact) };
+  });
+  const remainder = cents - shares.reduce((n, share) => n + share.cents, 0);
+  const ranked = [...shares].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let i = 0; i < remainder; i++) ranked[i % ranked.length].cents++;
+  return Object.fromEntries(shares.map(share => [share.projectId, share.cents / 100]));
+}
 export function dayKm(day: ContractorDay): number { return round(day.kmOut + day.kmDay + day.kmBack); }
 export function weekTotals(days: ContractorDay[], profile: Pick<ContractorProfile, 'rate' | 'kmRate' | 'vatMode'>) {
   const hours = round(days.reduce((n, d) => n + d.hours, 0));
@@ -125,7 +161,7 @@ export function mapsRoute(address: string): string {
 
 export type GpsPoint = { latitude: number; longitude: number; recorded_at: string; speed_kmh?: number | null; accuracy_m?: number | null };
 export type GpsSuggestion = {
-  start: string; end: string; hours: number; projectIds: string[];
+  start: string; end: string; hours: number; projectIds: string[]; projectHours: Record<string, number>;
   kmOut: number | null; kmDay: number; kmBack: number | null; warnings: string[];
 };
 function distance(a: ContractorCoords, b: ContractorCoords): number {
@@ -185,6 +221,16 @@ export function estimateContractorGps(points: GpsPoint[], projects: ContractorPr
   if (kmOut === null || kmBack === null) warnings.push('Vertrek-/terugrit niet volledig herkend: vul die kilometers handmatig in of gebruik de routeberekening.');
   if (skipped) warnings.push('GPS-punten ontbreken of springen; de kilometers kunnen te laag zijn.');
   const localClock = (i: number) => new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(timestamp(i)));
-  return { start: localClock(first), end: localClock(last), hours: round((timestamp(last) - timestamp(first)) / 3600_000),
-    projectIds: [...new Set(work.map(s => s.label))], kmOut, kmDay, kmBack, warnings };
+  const projectIds = [...new Set(work.map(s => s.label))];
+  const weights: Record<string, number> = {};
+  // All time between the first and last work stop is already billable in this
+  // module. Assign inter-project travel/gaps to the preceding project once.
+  work.forEach((stay, index) => {
+    const until = index + 1 < work.length ? work[index + 1].first : last;
+    weights[stay.label] = (weights[stay.label] || 0) + timestamp(until) - timestamp(stay.first);
+  });
+  const start = localClock(first), end = localClock(last);
+  const projectHours = distributeProjectHours(projectIds, weights, hoursFromTimes(start, end, 0));
+  return { start, end, hours: round((timestamp(last) - timestamp(first)) / 3600_000),
+    projectIds, projectHours, kmOut, kmDay, kmBack, warnings };
 }

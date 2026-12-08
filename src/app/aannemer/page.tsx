@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
-import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
+import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
 import { Check, ChevronLeft, ChevronRight, Clock3, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
@@ -67,6 +67,9 @@ export default function AannemerPage() {
   const totals = currentInvoice || previewTotals;
   const day = data.days.find(d => d.date === selectedDate) || emptyDay(selectedDate);
   const dayLocked = !!currentInvoice;
+  const allocationIssue = projectHoursIssue(day);
+  const allocatedHours = projectHoursTotal(day.projectHours || {});
+  const gpsNetHours = gps ? distributeProjectHours(gps.projectIds, gps.projectHours, hoursFromTimes(gps.start, gps.end, day.breakMinutes)) : {};
   const activeProjects = data.projects.filter(p => p.active);
   const projectName = (id: string) => data.projects.find(p => p.id === id)?.name || data.projects.find(p => p.id === id)?.address || 'Project';
   const briefingProject = taskProject || activeProjects[0]?.id || '';
@@ -131,18 +134,42 @@ export default function AannemerPage() {
   }
   function changeTime(patch: Partial<Pick<ContractorDay, 'start' | 'end' | 'breakMinutes'>>) {
     const next = { ...day, ...patch };
-    changeDay({ ...patch, hours: hoursFromTimes(next.start, next.end, next.breakMinutes) });
+    const hours = hoursFromTimes(next.start, next.end, next.breakMinutes);
+    const projectHours = day.projectHours && day.projectIds.length === 1
+      ? { [day.projectIds[0]]: hours }
+      : day.projectHours && day.source === 'gps' && !projectHoursIssue(day) && (day.hours > 0 || hours === 0)
+        ? distributeProjectHours(day.projectIds, day.projectHours, hours) : day.projectHours;
+    changeDay({ ...patch, hours, projectHours });
+  }
+  function changeTotalHours(value: string) {
+    const hours = Math.round(clamp(value, 24) * 100) / 100;
+    changeDay({ hours, source: 'manual', projectHours: day.projectHours && day.projectIds.length === 1
+      ? { [day.projectIds[0]]: hours } : day.projectHours });
+  }
+  function changeProjectHours(projectId: string, value: string) {
+    if (dayLocked || !day.projectIds.includes(projectId)) return;
+    if (day.projectIds.length === 1) { changeTotalHours(value); return; }
+    const projectHours = { ...day.projectHours };
+    if (value === '') delete projectHours[projectId];
+    else projectHours[projectId] = Math.round(clamp(value, 24) * 100) / 100;
+    changeDay({ projectHours: Object.keys(projectHours).length ? projectHours : undefined, source: 'manual' });
   }
   function changeProject(id: string, patch: Partial<ContractorProject>) {
     change(old => ({ ...old, projects: old.projects.map(p => p.id === id ? { ...p, ...patch } : p) }));
   }
   function toggleProject(id: string) {
-    changeDay({ projectIds: day.projectIds.includes(id) ? day.projectIds.filter(p => p !== id) : [...day.projectIds, id] });
+    const projectIds = day.projectIds.includes(id) ? day.projectIds.filter(p => p !== id) : [...day.projectIds, id];
+    const remaining = Object.fromEntries(Object.entries(day.projectHours || {}).filter(([projectId]) => projectIds.includes(projectId)));
+    changeDay({ projectIds, projectHours: projectIds.length > 1 && Object.keys(remaining).length ? remaining : undefined, source: 'manual' });
     setGps(null);
   }
   function selectDate(date: string) { if (date) { setSelectedDate(date); setGps(null); } }
   async function save(): Promise<number> {
     if (!dirty) return rev;
+    for (const entry of data.days) {
+      const issue = projectHoursIssue(entry);
+      if (issue) throw new Error(shortDate(entry.date) + ': ' + issue);
+    }
     const result = await request('/api/aannemer', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data }),
     });
@@ -202,8 +229,10 @@ export default function AannemerPage() {
     });
   }
   function applyGps() {
-    if (!gps) return;
-    changeDay({ start: gps.start, end: gps.end, hours: hoursFromTimes(gps.start, gps.end, day.breakMinutes), projectIds: gps.projectIds,
+    if (!gps || dayLocked) return;
+    if (day.source === 'manual' && day.projectHours && !window.confirm('De handmatige projecturen vervangen door het GPS-voorstel?')) return;
+    const hours = hoursFromTimes(gps.start, gps.end, day.breakMinutes);
+    changeDay({ start: gps.start, end: gps.end, hours, projectIds: gps.projectIds, projectHours: gpsNetHours,
       kmOut: gps.kmOut ?? day.kmOut, kmDay: gps.kmDay, kmBack: gps.kmBack ?? day.kmBack, source: 'gps' });
     setGps(null); setMessage('GPS-voorstel toegepast. Controleer de uren en ritten en sla op.');
   }
@@ -364,7 +393,10 @@ export default function AannemerPage() {
                 {gps && <div className="space-y-2 rounded-md border border-primary/50 p-3 text-sm">
                   <p className="font-medium">GPS-voorstel</p>
                   <p>{gps.start} – {gps.end} · {fmt(gps.hours)} uur vóór pauzes</p>
-                  <p>{gps.projectIds.map(projectName).join(' → ')}</p>
+                  <div className="space-y-1">
+                    {gps.projectIds.map(projectId => <div key={projectId} className="flex justify-between gap-2"><span>{projectName(projectId)}</span><strong>{fmt(gpsNetHours[projectId] ?? 0)} uur</strong></div>)}
+                    <p className="text-xs text-muted-foreground">Na pauze; reistijd tussen projecten telt bij het voorgaande project. Pauze is naar verhouding verdeeld.</p>
+                  </div>
                   <p>Heen: {gps.kmOut == null ? 'onbekend' : fmt(gps.kmOut) + ' km'} · Tussendoor: {fmt(gps.kmDay)} km · Terug: {gps.kmBack == null ? 'onbekend' : fmt(gps.kmBack) + ' km'}</p>
                   {gps.warnings.map(w => <p key={w} className="text-xs text-muted-foreground">{w}</p>)}
                   <div className="flex gap-2"><Button size="sm" onClick={applyGps}>Toepassen</Button><Button size="sm" variant="ghost" onClick={() => setGps(null)}>Negeren</Button></div>
@@ -373,8 +405,31 @@ export default function AannemerPage() {
                   <Field label="Start op project"><Input type="time" value={day.start} onChange={e => changeTime({ start: e.target.value })} /></Field>
                   <Field label="Vertrek laatste project"><Input type="time" value={day.end} onChange={e => changeTime({ end: e.target.value })} /></Field>
                   <Field label="Pauze / privé (min)"><Input type="number" min={0} max={1440} value={day.breakMinutes} onChange={e => changeTime({ breakMinutes: Math.round(clamp(e.target.value, 1440)) })} /></Field>
-                  <Field label="Factureerbare uren"><Input type="number" min={0} max={24} step="0.01" value={day.hours} onChange={e => changeDay({ hours: clamp(e.target.value, 24), source: 'manual' })} /></Field>
+                  <Field label="Factureerbare uren"><Input type="number" min={0} max={24} step="0.01" value={day.hours} onChange={e => changeTotalHours(e.target.value)} /></Field>
                 </div>
+                {day.projectIds.length > 0 && <div className="space-y-2 rounded-md border p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">Uren per project</h3>
+                    <span className="text-xs text-muted-foreground">{day.projectIds.length === 1 ? fmt(day.hours) : fmt(allocatedHours)} / {fmt(day.hours)} uur</span>
+                  </div>
+                  {day.projectIds.map(projectId => <label key={projectId} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="min-w-0 break-words">{projectName(projectId)}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Input type="number" inputMode="decimal" min={0} max={24} step="0.01" className="w-24 text-right tabular-nums"
+                        aria-label={'Uren ' + projectName(projectId)}
+                        placeholder="–" value={day.projectIds.length === 1 ? day.hours : day.projectHours?.[projectId] ?? ''}
+                        onChange={e => changeProjectHours(projectId, e.target.value)} />
+                      <span className="text-muted-foreground">u</span>
+                    </div>
+                  </label>)}
+                  {day.projectIds.length > 1 && !day.projectHours && <p className="text-xs text-muted-foreground">Nog geen urenverdeling. Gebruik GPS-voorstel of vul de uren zelf in. Het bestaande dagtotaal blijft behouden.</p>}
+                  {allocationIssue && <p role="alert" className="text-xs text-destructive">{allocationIssue}</p>}
+                  {allocationIssue && day.projectHours && day.projectIds.every(projectId => day.projectHours?.[projectId] !== undefined) && allocatedHours <= 24 &&
+                    <Button type="button" variant="outline" size="sm" onClick={() => changeTotalHours(String(allocatedHours))}>Neem projecttotaal over ({fmt(allocatedHours)} u)</Button>}
+                  {day.projectIds.length > 1 && day.projectHours && !dayLocked && <Button type="button" variant="ghost" size="sm"
+                    onClick={() => changeDay({ projectHours: undefined, source: 'manual' })}>Verdeling wissen</Button>}
+                  <p className="text-xs text-muted-foreground">De uren per project moeten samen gelijk zijn aan de factureerbare uren. GPS kan de verdeling invullen; handmatig corrigeren blijft mogelijk.</p>
+                </div>}
                 <p className="text-xs text-muted-foreground">Reistijd vóór het eerste en na het laatste project telt niet mee. Reizen tussen projecten valt binnen de werkdag. Corrigeer pauzes en privéritten.</p>
                 <div className="grid grid-cols-3 gap-2">
                   <Field label="Heen (km)"><Input type="number" min={0} max={2000} step="0.1" value={day.kmOut} onChange={e => changeDay({ kmOut: clamp(e.target.value, 2000) })} /></Field>

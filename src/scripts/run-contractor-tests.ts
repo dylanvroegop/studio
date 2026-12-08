@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals } from '../lib/contractor';
+import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals, distributeProjectHours, projectHoursTotal, projectHoursIssue, contractorDaySchema } from '../lib/contractor';
 
 assert.equal(mondayOf('2026-12-13'), '2026-12-07');
 assert.equal(addDays('2026-12-28', 6), '2027-01-03');
@@ -34,5 +34,31 @@ assert.equal(suggestion.start, '08:00');
 assert.equal(suggestion.end, '17:00');
 assert.equal(suggestion.hours, 9);
 assert.deepEqual(suggestion.projectIds, ['a', 'b']);
+assert.deepEqual(suggestion.projectHours, { a: 5.17, b: 3.83 });
+assert.deepEqual(distributeProjectHours(suggestion.projectIds, suggestion.projectHours, 8.5), { a: 4.88, b: 3.62 });
+assert.equal(projectHoursTotal(distributeProjectHours(['a', 'b', 'c'], { a: 1, b: 1, c: 1 }, 10)), 10);
+assert.deepEqual(distributeProjectHours(['a', 'b'], { a: 2, b: 1 }, 0), { a: 0, b: 0 });
 assert.equal(estimateContractorGps([], [], null), null);
+// Existing days stay valid, and stored project allocations never change day billing.
+const a = '10000000-0000-4000-8000-000000000001', b = '10000000-0000-4000-8000-000000000002';
+const legacy = { ...emptyDay('2026-12-07'), projectIds: [a, b], hours: 10 };
+assert.equal(contractorDaySchema.safeParse(legacy).success, true);
+const split = { ...legacy, projectHours: { [a]: 7.5, [b]: 2.5 } };
+assert.equal(contractorDaySchema.safeParse(split).success, true);
+assert.equal(projectHoursIssue(split), null);
+assert.equal(weekTotals([legacy], emptyContractor().profile).labor, weekTotals([split], emptyContractor().profile).labor);
+assert.equal(contractorDaySchema.safeParse({ ...split, projectHours: { [a]: 7.5 } }).success, false);
+assert.equal(contractorDaySchema.safeParse({ ...split, hours: 9 }).success, false);
+assert.equal(contractorDaySchema.safeParse({ ...split, projectIds: [a] }).success, false);
+assert.equal(contractorDaySchema.safeParse({ ...legacy, projectHours: { [a]: 10, [b]: 0 } }).success, true);
+const revisit = estimateContractorGps([
+  point('07:00', 52.2), point('07:30', 52.2),
+  point('08:00', 52.4), point('08:30', 52.4),
+  point('09:00', 52.2), point('09:30', 52.2),
+], [
+  { id: 'a', name: 'A', address: 'A', coords: { lat: 52.2, lng: 5 }, active: true },
+  { id: 'b', name: 'B', address: 'B', coords: { lat: 52.4, lng: 5 }, active: true },
+], null);
+assert.ok(revisit);
+assert.deepEqual(revisit.projectHours, { a: 1.5, b: 1 });
 console.log('Contractor calculation and GPS tests passed.');
