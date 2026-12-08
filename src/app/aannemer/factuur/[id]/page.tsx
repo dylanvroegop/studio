@@ -12,13 +12,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { InvoiceStatusBadge } from '@/components/invoice/InvoiceStatusBadge';
 import { Download, ArrowLeft } from 'lucide-react';
-import type { ContractorInvoice } from '@/lib/contractor';
+import { materialLineTotal, type ContractorInvoice } from '@/lib/contractor';
 import type { Invoice } from '@/lib/types';
 
 type Row = { id: string; invoiceNumberLabel: string; status: Invoice['status']; contractorInvoice: ContractorInvoice; paymentSummary?: { openAmount?: number; paidAmount?: number } };
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
 const fmt = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 2 }).format(n);
 const date = (d: string) => d.split('-').reverse().join('-');
+const qty = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 3 }).format(n);
+const materialRows = (invoice: ContractorInvoice) => invoice.days.flatMap(day => (day.materials || []).map(row => ({ ...row, date: day.date, projectName: invoice.materialProjectNames?.[row.projectId] || '' })));
 
 function exportPDF(row: Row) {
   const i = row.contractorInvoice;
@@ -62,6 +64,23 @@ function exportPDF(row: Row) {
     pdf.text(line.label, x + 2, y); pdf.text(line.count, 115, y, { align: 'right' });
     pdf.text(euro(line.rate), 150, y, { align: 'right' }); pdf.text(euro(line.total), right - 2, y, { align: 'right' }); y += 8;
   }
+  for (const row of materialRows(i)) {
+    const labels = pdf.splitTextToSize(row.name, 64) as string[];
+    const description = row.description ? pdf.splitTextToSize('Gebruik: ' + row.description, 64) as string[] : [];
+    const detail = pdf.splitTextToSize([date(row.date), row.projectName, row.charge ? '' : 'Niet doorberekend'].filter(Boolean).join(' · '), 64) as string[];
+    const count = pdf.splitTextToSize(row.quantity === null ? 'Onbekend' : qty(row.quantity) + ' ' + row.unit, 26) as string[];
+    const height = Math.max(labels.length + description.length + detail.length, count.length) * 4.5 + 6;
+    ensure(height);
+    pdf.setFont('helvetica', 'bold'); pdf.text(labels, x + 2, y);
+    pdf.setFont('helvetica', 'normal');
+    if (description.length) pdf.text(description, x + 2, y + labels.length * 4.5);
+    pdf.text(detail, x + 2, y + (labels.length + description.length) * 4.5);
+    pdf.text(count, 115, y, { align: 'right' });
+    pdf.text(row.charge && row.priceExcl !== null ? euro(row.priceExcl) : '-', 150, y, { align: 'right' });
+    pdf.text(row.charge ? euro(materialLineTotal(row)) : '-', right - 2, y, { align: 'right' });
+    y += height;
+  }
+  ensure(38);
   pdf.line(x, y - 3, right, y - 3); y += 6;
   for (const line of [{ label: 'Subtotaal excl. btw', total: i.subtotal }, { label: i.profile.vatMode === 'reverse' ? 'Btw verlegd' : 'Btw 21%', total: i.vat }, { label: 'Te betalen', total: i.total }]) {
     if (line.label === 'Te betalen') pdf.setFont('helvetica', 'bold');
@@ -121,6 +140,14 @@ export default function AannemerFactuurPage({ params }: { params: { id: string }
         <div className="space-y-3 text-sm">
           <div className="flex justify-between gap-3"><span>{fmt(i.hours)} uur × {euro(i.profile.rate)}</span><strong>{euro(i.labor)}</strong></div>
           <div className="flex justify-between gap-3"><span>{fmt(i.km)} km × {euro(i.profile.kmRate)}</span><strong>{euro(i.travel)}</strong></div>
+          {materialRows(i).length > 0 && <div className="space-y-2 border-t pt-2">
+            <div className="flex justify-between gap-3 font-medium"><span>Materialen</span><span>{euro(i.materials ?? 0)}</span></div>
+            {materialRows(i).map(row => <div key={row.date + ':' + row.id} className="rounded-md border p-2">
+              <div className="flex justify-between gap-2"><strong className="min-w-0 break-words">{row.name}</strong><span className="shrink-0">{row.charge ? euro(materialLineTotal(row)) : 'Niet doorberekend'}</span></div>
+              {row.description && <p className="whitespace-pre-wrap break-words text-muted-foreground">Gebruik: {row.description}</p>}
+              <p className="text-xs text-muted-foreground">{date(row.date)}{row.projectName ? ' · ' + row.projectName : ''} · {row.quantity === null ? 'Aantal onbekend' : qty(row.quantity) + ' ' + row.unit}{row.charge && row.priceExcl !== null ? ' × ' + euro(row.priceExcl) : ''}</p>
+            </div>)}
+          </div>}
           <div className="flex justify-between gap-3 border-t pt-2"><span>Subtotaal</span><span>{euro(i.subtotal)}</span></div>
           <div className="flex justify-between gap-3"><span>{i.profile.vatMode === 'reverse' ? 'Btw verlegd' : '21% btw'}</span><span>{euro(i.vat)}</span></div>
           <div className="flex justify-between gap-3 text-xl font-semibold"><span>Totaal</span><span>{euro(i.total)}</span></div>

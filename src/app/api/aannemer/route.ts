@@ -97,8 +97,8 @@ export async function POST(request: Request) {
       if ((raw?.rev || 0) !== rev) throw new ContractorError('Sla de actuele wijzigingen eerst op.', 409);
       const data = readState(raw);
       const profile = data.profile;
-      const days = daysForWeek(data, week).filter(day => day.hours > 0 || day.kmOut + day.kmDay + day.kmBack > 0);
-      if (!days.length || days.some(day => day.date > todayAmsterdam() || !day.projectIds.length)) throw new ContractorError('Voeg uren/kilometers en een project toe aan iedere factureerbare dag. Toekomstige dagen kunnen niet worden gefactureerd.');
+      const days = daysForWeek(data, week).filter(day => day.hours > 0 || day.kmOut + day.kmDay + day.kmBack > 0 || (day.materials || []).length > 0);
+      if (!days.length || days.some(day => day.date > todayAmsterdam() || ((day.hours > 0 || day.kmOut + day.kmDay + day.kmBack > 0) && !day.projectIds.length))) throw new ContractorError('Voeg een project toe aan iedere dag met uren/kilometers. Toekomstige dagen kunnen niet worden gefactureerd.');
       if (![profile.name, profile.address, profile.postcode, profile.city].every(v => v.trim())) throw new ContractorError('Vul de officiële naam en het volledige factuuradres van de aannemer in.');
       if (profile.vatMode === 'reverse' && !profile.vatNumber.trim()) throw new ContractorError('Voor btw verlegd is het btw-nummer van de aannemer nodig.');
       const totals = weekTotals(days, profile);
@@ -127,8 +127,11 @@ export async function POST(request: Request) {
       const dueDate = addDays(issueDate, Number.isInteger(term) && term >= 0 && term <= 365 ? term : 14);
       // Do not store origin/project coordinates in the invoice; they are private administrative data.
       const invoiceProfile = { ...profile, originAddress: '', originCoords: null };
+      const materialProjectIds = new Set(days.flatMap(day => (day.materials || []).map(row => row.projectId)));
+      // Snapshot only the project name, never the project address or GPS data.
+      const materialProjectNames = Object.fromEntries(data.projects.filter(p => materialProjectIds.has(p.id) && p.name.trim()).map(p => [p.id, p.name]));
       const invoiceData: ContractorInvoice = { week, end: addDays(week, 6), profile: invoiceProfile, issuer,
-        days: days.map(day => ({ ...day, note: '' })), ...totals, issueDate, dueDate };
+        days: days.map(day => ({ ...day, note: '' })), materialProjectNames, ...totals, issueDate, dueDate };
       const timestamp = FieldValue.serverTimestamp();
       tx.set(invRef, {
         userId: uid, quoteId: '', status: 'concept', invoiceType: 'eind',
@@ -143,7 +146,7 @@ export async function POST(request: Request) {
         notes: profile.vatMode === 'reverse' ? 'Btw verlegd' : '',
       });
       tx.set(counterRef, { next: number + 1, userId: uid, updatedAt: timestamp }, { merge: true });
-      const invoice: WeekInvoice = { id: invoiceId, number: numberLabel, hours: totals.hours, km: totals.km,
+      const invoice: WeekInvoice = { id: invoiceId, number: numberLabel, hours: totals.hours, km: totals.km, materials: totals.materials,
         subtotal: totals.subtotal, vat: totals.vat, total: totals.total };
       const newLocked = { ...locked, [week]: invoice };
       tx.set(ref, { rev: rev + 1, data, invoiceWeeks: newLocked, updatedAt: timestamp });

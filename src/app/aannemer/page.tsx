@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AppNavigation } from '@/components/AppNavigation';
 import { DashboardHeader } from '@/components/DashboardHeader';
+import { ContractorMaterials } from '@/components/contractor/ContractorMaterials';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
-import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
+import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
 import { Check, ChevronLeft, ChevronRight, Clock3, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
@@ -169,6 +170,10 @@ export default function AannemerPage() {
     for (const entry of data.days) {
       const issue = projectHoursIssue(entry);
       if (issue) throw new Error(shortDate(entry.date) + ': ' + issue);
+      for (const row of entry.materials || []) {
+        const checked = contractorMaterialSchema.safeParse(row);
+        if (!checked.success) throw new Error(shortDate(entry.date) + ': ' + (checked.error.issues[0]?.message || 'Controleer de materiaalregels.'));
+      }
     }
     const result = await request('/api/aannemer', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data }),
@@ -183,7 +188,7 @@ export default function AannemerPage() {
   }
   async function createInvoice() {
     if (currentInvoice || previewTotals.total <= 0) return;
-    if (!window.confirm('Weekfactuur aanmaken met ' + fmt(previewTotals.hours) + ' uur en ' + fmt(previewTotals.km) + ' km voor ' + euro(previewTotals.total) + '? De week wordt vastgezet en krijgt een factuurnummer. Er wordt niets verzonden.')) return;
+    if (!window.confirm('Weekfactuur aanmaken met ' + fmt(previewTotals.hours) + ' uur en ' + fmt(previewTotals.km) + ' km, ' + euro(previewTotals.materials) + ' doorberekende materialen, totaal ' + euro(previewTotals.total) + '? De week wordt vastgezet en krijgt een factuurnummer. Er wordt niets verzonden.')) return;
     await run('Factuur maken', async () => {
       const savedRev = await save();
       const result = await request('/api/aannemer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -431,6 +436,9 @@ export default function AannemerPage() {
                   <p className="text-xs text-muted-foreground">De uren per project moeten samen gelijk zijn aan de factureerbare uren. GPS kan de verdeling invullen; handmatig corrigeren blijft mogelijk.</p>
                 </div>}
                 <p className="text-xs text-muted-foreground">Reistijd vóór het eerste en na het laatste project telt niet mee. Reizen tussen projecten valt binnen de werkdag. Corrigeer pauzes en privéritten.</p>
+                <ContractorMaterials key={selectedDate} rows={day.materials || []} projects={data.projects}
+                  dayProjectIds={day.projectIds} locked={dayLocked} busy={!!busy}
+                  request={request} run={run} onChange={materials => changeDay({ materials })} />
                 <div className="grid grid-cols-3 gap-2">
                   <Field label="Heen (km)"><Input type="number" min={0} max={2000} step="0.1" value={day.kmOut} onChange={e => changeDay({ kmOut: clamp(e.target.value, 2000) })} /></Field>
                   <Field label="Tussendoor (km)"><Input type="number" min={0} max={2000} step="0.1" value={day.kmDay} onChange={e => changeDay({ kmDay: clamp(e.target.value, 2000) })} /></Field>
@@ -450,6 +458,8 @@ export default function AannemerPage() {
                 <><div className="space-y-2 text-sm">
                   <div className="flex justify-between"><span>{fmt(previewTotals.hours)} uur × {euro(data.profile.rate)}</span><strong>{euro(previewTotals.labor)}</strong></div>
                   <div className="flex justify-between"><span>{fmt(previewTotals.km)} km × {euro(data.profile.kmRate)}</span><strong>{euro(previewTotals.travel)}</strong></div>
+                  <div className="flex justify-between"><span>Doorberekende materialen</span><strong>{euro(previewTotals.materials)}</strong></div>
+                  {currentDays.some(d => d.materials?.length) && <p className="text-xs text-muted-foreground">Materiaalnamen en gebruiksomschrijvingen staan op de factuur. Niet-doorberekende materialen worden alleen vermeld.</p>}
                   <div className="flex justify-between border-t pt-2"><span>{data.profile.vatMode === 'reverse' ? 'Btw verlegd' : '21% btw'}</span><span>{euro(previewTotals.vat)}</span></div>
                   <div className="flex justify-between text-base"><strong>Totaal</strong><strong>{euro(previewTotals.total)}</strong></div>
                 </div><Button className="w-full" disabled={previewTotals.total <= 0 || week > today || recording} onClick={createInvoice}>Maak weekfactuur</Button>

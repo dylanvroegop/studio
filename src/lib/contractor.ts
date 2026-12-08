@@ -18,6 +18,15 @@ export const contractorProfileSchema = z.object({
 export const contractorProjectSchema = z.object({
   id, name: text(120), address: text(300), coords: coord, active: z.boolean(),
 });
+export const contractorMaterialSchema = z.object({
+  id, projectId: id,
+  name: z.string().trim().min(1, 'Vul de materiaalnaam in.').max(200),
+  description: text(300), supplier: text(120), unit: z.string().trim().min(1).max(24),
+  quantity: z.number().positive().max(100000).nullable(),
+  priceExcl: z.number().min(0).max(100000).nullable(),
+  charge: z.boolean(),
+}).refine(row => !row.charge || (row.quantity !== null && row.priceExcl !== null), 'Vul aantal en prijs in voor doorberekende materialen.');
+export type ContractorMaterial = z.infer<typeof contractorMaterialSchema>;
 export const contractorDaySchema = z.object({
   date, projectIds: z.array(id).max(20).refine(ids => new Set(ids).size === ids.length),
   start: clock, end: clock, breakMinutes: z.number().int().min(0).max(1440),
@@ -25,10 +34,15 @@ export const contractorDaySchema = z.object({
   kmDay: z.number().min(0).max(2000), kmBack: z.number().min(0).max(2000),
   note: text(300), source: z.enum(['manual', 'gps']),
   projectHours: z.record(id, z.number().min(0).max(24)).optional(),
+  materials: z.array(contractorMaterialSchema).max(100).optional(),
 }).refine(v => !v.start || !v.end || v.end > v.start, 'Eindtijd moet na de begintijd liggen')
   .superRefine((day, ctx) => {
     const issue = projectHoursIssue(day);
     if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['projectHours'], message: issue });
+    const materials = day.materials || [];
+    if (new Set(materials.map(row => row.id)).size !== materials.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['materials'], message: 'Dubbele materiaalregels.' });
+    }
   });
 export const contractorTaskSchema = z.object({
   id, projectId: id, text: text(300).min(1), done: z.boolean(), date,
@@ -49,7 +63,7 @@ export const contractorStateSchema = z.object({
       || !distinct(value.tasks.map(t => t.id)) || !distinct(value.briefings.map(b => b.id))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Dubbele records.' });
   }
-  if (value.days.some(d => d.projectIds.some(p => !projectIds.has(p)))
+  if (value.days.some(d => d.projectIds.some(p => !projectIds.has(p)) || (d.materials || []).some(row => !projectIds.has(row.projectId)))
       || value.tasks.some(t => !projectIds.has(t.projectId))
       || value.briefings.some(b => !projectIds.has(b.projectId))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Project ontbreekt.' });
@@ -61,11 +75,12 @@ export type ContractorProject = z.infer<typeof contractorProjectSchema>;
 export type ContractorDay = z.infer<typeof contractorDaySchema>;
 export type ContractorCoords = NonNullable<ContractorProject['coords']>;
 export type ContractorTask = z.infer<typeof contractorTaskSchema>;
-export type WeekInvoice = { id: string; number: string; hours: number; km: number; subtotal: number; vat: number; total: number };
+export type WeekInvoice = { id: string; number: string; hours: number; km: number; materials?: number; subtotal: number; vat: number; total: number };
 export type ContractorIssuer = { name: string; address: string; postcode: string; city: string; kvk: string; vatNumber: string; iban: string; email: string };
 export type ContractorInvoice = {
   week: string; end: string; profile: ContractorProfile; issuer: ContractorIssuer;
-  days: ContractorDay[]; hours: number; km: number; labor: number; travel: number;
+  days: ContractorDay[]; hours: number; km: number; labor: number; travel: number; materials?: number;
+  materialProjectNames?: Record<string, string>;
   subtotal: number; vat: number; total: number; issueDate: string; dueDate: string;
 };
 
@@ -142,14 +157,18 @@ export function distributeProjectHours(projectIds: string[], weights: Record<str
   return Object.fromEntries(shares.map(share => [share.projectId, share.cents / 100]));
 }
 export function dayKm(day: ContractorDay): number { return round(day.kmOut + day.kmDay + day.kmBack); }
+export function materialLineTotal(row: ContractorMaterial): number {
+  return row.charge && row.quantity !== null && row.priceExcl !== null ? round(row.quantity * row.priceExcl) : 0;
+}
 export function weekTotals(days: ContractorDay[], profile: Pick<ContractorProfile, 'rate' | 'kmRate' | 'vatMode'>) {
   const hours = round(days.reduce((n, d) => n + d.hours, 0));
   const km = round(days.reduce((n, d) => n + dayKm(d), 0));
   const labor = round(hours * profile.rate);
   const travel = round(km * profile.kmRate);
-  const subtotal = round(labor + travel);
+  const materials = round(days.reduce((sum, day) => sum + (day.materials || []).reduce((n, row) => n + materialLineTotal(row), 0), 0));
+  const subtotal = round(labor + travel + materials);
   const vat = profile.vatMode === 'reverse' ? 0 : round(subtotal * 0.21);
-  return { hours, km, labor, travel, subtotal, vat, total: round(subtotal + vat) };
+  return { hours, km, labor, travel, materials, subtotal, vat, total: round(subtotal + vat) };
 }
 export function daysForWeek(data: ContractorState, week: string): ContractorDay[] {
   const dates = new Set(weekDays(week));

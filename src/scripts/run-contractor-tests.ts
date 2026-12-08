@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals, distributeProjectHours, projectHoursTotal, projectHoursIssue, contractorDaySchema } from '../lib/contractor';
+import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals, distributeProjectHours, projectHoursTotal, projectHoursIssue, contractorDaySchema, contractorStateSchema, materialLineTotal } from '../lib/contractor';
 
 assert.equal(mondayOf('2026-12-13'), '2026-12-07');
 assert.equal(addDays('2026-12-28', 6), '2027-01-03');
@@ -7,7 +7,7 @@ assert.equal(hoursFromTimes('08:00', '18:00', 30), 9.5);
 assert.equal(hoursFromTimes('18:00', '08:00', 0), 0);
 const days = [{ ...emptyDay('2026-12-07'), hours: 10, kmOut: 60, kmBack: 60, kmDay: 10 }];
 const totals = weekTotals(days, emptyContractor().profile);
-assert.deepEqual(totals, { hours: 10, km: 130, labor: 600, travel: 52, subtotal: 652, vat: 0, total: 652 });
+assert.deepEqual(totals, { hours: 10, km: 130, labor: 600, travel: 52, materials: 0, subtotal: 652, vat: 0, total: 652 });
 assert.equal(weekTotals(days, { ...emptyContractor().profile, vatMode: '21' }).total, 788.92);
 const summer = amsterdamDayRange('2026-03-29');
 assert.equal((Date.parse(summer.to) - Date.parse(summer.from)) / 3600000, 23);
@@ -61,4 +61,21 @@ const revisit = estimateContractorGps([
 ], null);
 assert.ok(revisit);
 assert.deepEqual(revisit.projectHours, { a: 1.5, b: 1 });
-console.log('Contractor calculation and GPS tests passed.');
+const material = { id: '10000000-0000-4000-8000-000000000003', projectId: a, name: 'Multiplex 18 mm', description: 'Aftimmering badkamer', supplier: 'Bouwmaat', unit: 'stuk', quantity: 2, priceExcl: 30, charge: true };
+const freeMaterial = { ...material, id: '10000000-0000-4000-8000-000000000004', charge: false };
+const materialDay = { ...split, materials: [material, freeMaterial] };
+assert.equal(contractorDaySchema.safeParse(materialDay).success, true);
+assert.equal(materialLineTotal(material), 60);
+assert.equal(materialLineTotal(freeMaterial), 0);
+assert.equal(weekTotals([materialDay], emptyContractor().profile).total, 660);
+assert.equal(weekTotals([materialDay], { ...emptyContractor().profile, vatMode: '21' }).total, 798.6);
+assert.equal(contractorDaySchema.safeParse({ ...materialDay, materials: [{ ...material, priceExcl: null }] }).success, false);
+assert.equal(contractorDaySchema.safeParse({ ...materialDay, materials: [{ ...freeMaterial, priceExcl: null, quantity: null }] }).success, true);
+assert.equal(contractorDaySchema.safeParse({ ...materialDay, materials: [material, material] }).success, false);
+const state = { ...emptyContractor(), projects: [
+  { id: a, name: 'A', address: 'A', coords: null, active: true },
+  { id: b, name: 'B', address: 'B', coords: null, active: true },
+], days: [materialDay] };
+assert.equal(contractorStateSchema.safeParse(state).success, true);
+assert.equal(contractorStateSchema.safeParse({ ...state, days: [{ ...materialDay, materials: [{ ...material, projectId: material.id }] }] }).success, false);
+console.log('Contractor calculation, GPS and material tests passed.');
