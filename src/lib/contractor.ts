@@ -50,7 +50,30 @@ export const contractorTaskSchema = z.object({
 export const contractorBriefingSchema = z.object({
   id, projectId: id, summary: text(240), date,
 });
+const budget = z.number().min(0).max(1_000_000);
+const projectionDate = date.refine(d => d >= '1900-01-01' && d <= '2200-12-31', 'Controleer het jaartal.');
+const sideJobSchema = z.object({
+  id, name: text(100), start: projectionDate, days: z.number().int().min(1).max(7),
+  amount: budget, repeatWeeks: z.number().int().min(0).max(52), enabled: z.boolean(),
+});
+export const contractorProjectionSchema = z.object({
+  target: projectionDate.nullable(),
+  goalHours: z.number().min(0).max(120),
+  useGoal: z.boolean(),
+  weeks: z.record(date, z.enum(['include', 'exclude'])),
+  daysOff: z.array(projectionDate).max(366),
+  monthly: z.object({
+    lease: budget, storage: budget, phone: budget, subscriptions: budget,
+    accountant: budget, food: budget, transport: budget, other: budget,
+  }),
+  hotel: budget, germany: budget,
+  jobs: z.array(sideJobSchema).max(100).refine(rows => new Set(rows.map(row => row.id)).size === rows.length),
+});
+export type ProjectionSettings = z.infer<typeof contractorProjectionSchema>;
+export type SideJob = z.infer<typeof sideJobSchema>;
+
 export const contractorStateSchema = z.object({
+  projection: contractorProjectionSchema.optional(),
   profile: contractorProfileSchema,
   projects: z.array(contractorProjectSchema).max(80),
   days: z.array(contractorDaySchema).max(1000),

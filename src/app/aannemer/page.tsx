@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AppNavigation } from '@/components/AppNavigation';
 import { DashboardHeader } from '@/components/DashboardHeader';
+import { ContractorProjection } from '@/components/contractor/ContractorProjection';
 import { ContractorMaterials } from '@/components/contractor/ContractorMaterials';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,7 +13,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
 import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
-import { Check, ChevronLeft, ChevronRight, Clock3, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
 const fmt = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 2 }).format(n);
@@ -352,10 +353,15 @@ export default function AannemerPage() {
       {loading || isUserLoading ? <p className="text-sm text-muted-foreground">Laden…</p> : !user ? null :
       <fieldset disabled={!!busy} className="min-w-0 space-y-4">
         <Tabs value={tab} onValueChange={value => { if (!recording) setTab(value); }} className="space-y-4">
-          <TabsList className="grid h-auto w-full grid-cols-4">
-            <TabsTrigger value="week">Week</TabsTrigger><TabsTrigger value="projects">Projecten</TabsTrigger>
+          <TabsList className="grid h-auto w-full grid-cols-[0.72fr_1fr_1fr_0.95fr_1fr] [&>button]:min-h-9 [&>button]:px-0 [&>button]:text-[11px] min-[380px]:[&>button]:text-xs sm:[&>button]:text-sm">
+            <TabsTrigger value="week">Week</TabsTrigger><TabsTrigger value="projection">Projectie</TabsTrigger>
+            <TabsTrigger value="projects">Projecten</TabsTrigger>
             <TabsTrigger value="tasks">Werklijst</TabsTrigger><TabsTrigger value="profile">Gegevens</TabsTrigger>
           </TabsList>
+          <TabsContent value="projection">
+            <ContractorProjection data={data} invoices={lockedWeeks} today={today}
+              onChange={projection => change(old => ({ ...old, projection }))} />
+          </TabsContent>
           <TabsContent value="week" className="space-y-4">
             <Panel>
               <div className="flex items-center justify-between gap-1">

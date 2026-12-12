@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './run-contractor-projection-tests';
 import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals, distributeProjectHours, projectHoursTotal, projectHoursIssue, contractorDaySchema, contractorStateSchema, materialLineTotal } from '../lib/contractor';
 
 assert.equal(mondayOf('2026-12-13'), '2026-12-07');
