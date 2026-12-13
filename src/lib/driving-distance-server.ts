@@ -33,6 +33,25 @@ function parseDurationMinutes(value: unknown): number {
   return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : 0;
 }
 
+// Routes API is de huidige routevoorziening; bewaar de bestaande fallback voor oudere sleutels.
+async function getGoogleRoutesDistance(input: {originAddress:string;destinationAddress:string}) {
+  const apiKey=process.env.GOOGLE_GEOCODING_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || process.env.ANTIGRAVITY_GOOGLE_API_KEY?.trim();
+  if(!apiKey)throw new Error('Google routeberekening is niet ingesteld.');
+  const waypoint=(address:string)=>{
+    const coords=address.match(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/);
+    return coords?{location:{latLng:{latitude:Number(coords[1]),longitude:Number(coords[2])}}}:{address};
+  };
+  const response=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':apiKey,'X-Goog-FieldMask':'routes.distanceMeters,routes.duration'},
+    body:JSON.stringify({origin:waypoint(input.originAddress),destination:waypoint(input.destinationAddress),travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE',languageCode:'nl-NL',units:'METRIC'}),
+    signal:AbortSignal.timeout(GOOGLE_DISTANCE_TIMEOUT_MS),cache:'no-store',
+  });
+  const payload=await response.json();
+  const route=payload.routes?.[0],meters=Number(route?.distanceMeters);
+  if(!response.ok||!Number.isFinite(meters)||meters<=0)throw new Error('Google Routes gaf geen geldige wegafstand terug.');
+  return {distanceKmOneWay:meters/1000,distanceKmRoundTrip:meters/500,durationMinOneWay:parseDurationMinutes(route.duration),raw:{provider:'google_routes',...input}};
+}
+
 async function getGoogleDistance(input: {
   originAddress: string;
   destinationAddress: string;
@@ -163,7 +182,8 @@ export async function getDrivingDistance(input: {
   );
   if (hasGoogleApiKey) {
     try {
-      return await getGoogleDistance({ originAddress, destinationAddress });
+      try { return await getGoogleRoutesDistance({ originAddress, destinationAddress }); }
+      catch { return await getGoogleDistance({ originAddress, destinationAddress }); }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Google Distance Matrix mislukt';
       // Een ingestelde sleutel kan geen toegang hebben tot Distance Matrix.

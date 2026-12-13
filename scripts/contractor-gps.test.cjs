@@ -4,13 +4,14 @@ const ts = require('typescript');
 const fs = require('node:fs');
 const path = require('node:path');
 function loader(stubs = {}) {
+  stubs = {'./contractor-context-server':{loadContractorOwnContext:async()=>({sites:[],visits:{},pending:false,warnings:[],signature:'test'})},'./contractor-travel-server':{calculateContractorTravel:async()=>undefined},...stubs};
   const cache = new Map();
   function load(file) {
     file = path.resolve(file);
     if (cache.has(file)) return cache.get(file).exports;
     const module = { exports: {} }; cache.set(file, module);
     const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
-    const req = name => stubs[name] || (name.startsWith('.') ? load(path.resolve(path.dirname(file), name + '.ts')) : require(name));
+    const req = name => stubs[name] || (name.startsWith('@/') ? load('src/'+name.slice(2)+'.ts') : name.startsWith('.') ? load(path.resolve(path.dirname(file), name + '.ts')) : require(name));
     new Function('require', 'module', 'exports', code)(req, module, module.exports);
     return module.exports;
   }
@@ -106,7 +107,7 @@ test('weggevallen match wist alleen afgeleide uren; geen GPS-data behoudt oude u
  assert.equal(empty.hours,0); assert.equal(c.contractorDaySchema.safeParse(empty).success,true);
 });
 test('alleen expliciete pauze wordt afgetrokken, vóór afronding naar decimale uren', () => {
- const s = {...suggestion,hours:10.63,start:'07:17',end:'17:55'};
+ const s = {...suggestion,workMinutes:638,hours:10.63,start:'07:17',end:'17:55'};
  assert.equal(gps.contractorGpsHours(s,1),10.62);
  assert.equal(gps.contractorGpsHours(s,30),10.13);
  assert.equal(gps.contractorGpsHours(s,1440),0);
@@ -205,4 +206,93 @@ test('later gewijzigd adres krijgt nooit oude automatisch gevonden coördinaten 
  const latest=structuredClone(base); latest.projects[0].coords=projects[0].coords;
  const merged=mergeContractorSave(base,edited,latest);
  assert.equal(merged.projects[0].address,'Nieuwe straat 5'); assert.equal(merged.projects[0].coords,null);
+});
+
+
+test('eerst eigen klant: start pas bij aannemer; eigen klant na werk verlengt niets',()=>{
+ const s=gps.calculateContractorGps([{...point('06:01',52.7),speed_kmh:25},{...point('06:02',52.69),speed_kmh:25},...points],projects,null,{ownVisits:[{name:'Peter',startAt:'2026-12-07T06:14:00Z',endAt:'2026-12-07T06:22:00Z'},{name:'Avond',startAt:'2026-12-07T17:00:00Z',endAt:'2026-12-07T18:00:00Z'}]});
+ assert.equal(s.start,'08:00');assert.equal(s.end,'09:20');assert.equal(s.hours,1.33);assert.equal(s.outboundStartUncertain,false);
+});
+test('eigen klant tussendoor sluit gehele wisselperiode uit, zonder dubbeltelling',()=>{
+ const visit={name:'Peter',startAt:'2026-12-07T07:40:00Z',endAt:'2026-12-07T07:50:00Z'};
+ const s=gps.calculateContractorGps(points,projects,null,{ownVisits:[visit,visit]});
+ assert.equal(s.hours,.83);assert.equal(s.ownClientMinutes,30);assert.equal(c.projectHoursTotal(s.projectHours),.83);assert.equal(gps.contractorGpsHours(s,10),.67);
+});
+test('expliciet startantwoord herstelt ontbrekende eerste rit',()=>{
+ const s=gps.calculateContractorGps(points,projects,null,{startKind:'contractor',startTime:'07:30'});
+ assert.equal(s.start,'07:30');assert.equal(s.hours,1.83);assert.equal(s.outboundStartUncertain,false);
+ const own=gps.calculateContractorGps(points,projects,null,{startKind:'own',startTime:'07:30'});
+ assert.equal(own.start,'08:00');
+});
+test('vaste km worden berekend ondanks handmatige uren, eigen km en facturen blijven behouden',()=>{
+ const travel={origin:'Lelystad',kmOut:60,kmDay:10,kmBack:65,complete:true,legs:[],warnings:[]};
+ const original={...c.emptyDay(observation.date),hours:10,gpsManual:true};
+ const updated=gps.mergeContractorGpsDay(original,{...observation,travel},false);
+ assert.equal(updated.hours,10);assert.equal(updated.kmOut,60);assert.equal(updated.kmBack,65);
+ assert.deepEqual(gps.mergeContractorGpsDay({...original,kmManual:true},{...observation,travel},false),{...original,kmManual:true});
+ assert.deepEqual(gps.mergeContractorGpsDay(original,{...observation,travel},true),original);
+ const failed=gps.mergeContractorGpsDay({...original,kmOut:55},{...observation,travel:{...travel,complete:false}},false);
+ assert.equal(failed.kmOut,55);
+});
+const review=load('src/lib/contractor-review.ts');
+test('dagcontrole vervalt alleen bij nieuwe inhoud; bevestigde waarden blijven beschermd',()=>{
+ const profile=c.emptyContractor().profile;
+ const day=gps.mergeContractorGpsDay(undefined,observation,false);
+ Object.assign(day,{reviewedAt:'today',reviewedDayKey:review.contractorDayReviewKey(day,profile),reviewedGpsKey:review.contractorEvidenceKey(observation),gpsManual:true,kmManual:true});
+ assert.equal(review.contractorDayConfirmed(day,profile,{...observation,checkedAt:'later'}),true);
+ assert.equal(review.contractorDayConfirmed({...day,hours:5},profile,observation),false);
+ assert.equal(review.contractorDayConfirmed(day,profile,{...observation,suggestion:{...suggestion,hours:2}}),false);
+ assert.deepEqual(gps.mergeContractorGpsDay(day,{...observation,suggestion:{...suggestion,hours:2}},false),day);
+});
+test('meldingen ma-za in Amsterdam, ook zomer-/wintertijd en beperkte inhaalperiode',()=>{
+ assert.equal(review.contractorNotificationSlot(new Date('2026-12-14T06:30:00Z')),'start');
+ assert.equal(review.contractorNotificationSlot(new Date('2026-12-19T17:00:00Z')),'review');
+ assert.equal(review.contractorNotificationSlot(new Date('2026-12-20T17:00:00Z')),null);
+ assert.equal(review.contractorNotificationSlot(new Date('2026-07-06T05:30:00Z')),'start');
+ assert.equal(review.contractorNotificationSlot(new Date('2026-07-06T16:00:00Z')),'review');
+ assert.equal(review.contractorNotificationSlot(new Date('2026-12-14T06:29:00Z')),null);
+ assert.equal(review.contractorNotificationSlot(new Date('2026-12-14T20:01:00Z')),null);
+});
+
+test('routevergoeding gebruikt vaste opslag in plaats van hotel en telt leverancier tussen projecten mee',async()=>{
+ const calls=[];
+ const routeLoader=loader({'./driving-distance-server':{getDrivingDistance:async v=>{calls.push(v);return {distanceKmOneWay:v.originAddress==='Minervaweg 5'?60:v.destinationAddress==='Minervaweg 5'?65:5};}}});
+ const calculate=routeLoader('src/lib/contractor-travel-server.ts').calculateContractorTravel;
+ const values=new Map();const db={doc:key=>({get:async()=>({data:()=>values.get(key)}),set:async v=>values.set(key,v)})};
+ const data={...c.emptyContractor(),profile:{...c.emptyContractor().profile,fixedTravel:true,originAddress:'Minervaweg 5'},projects,days:[]};
+ const routePoints=[point('06:00',52.8),point('06:10',52.8),point('07:00'),point('07:10'),point('07:30',52.3),point('07:40',52.3),point('08:00',52.4),point('08:10',52.4),point('09:00',52.8),point('09:10',52.8)];
+ const s=gps.calculateContractorGps(routePoints,projects,null);
+ const t=await calculate(db,'owner',data,observation.date,routePoints,s);
+ assert.equal(t.kmOut,60);assert.equal(t.kmBack,65);assert.equal(t.kmDay,10);assert.equal(t.legs.length,4);
+ assert.equal(calls[0].originAddress,'Minervaweg 5');assert.equal(calls.at(-1).destinationAddress,'Minervaweg 5');
+ assert.ok(!calls.some(v=>v.originAddress.includes('52.80000')||v.destinationAddress.includes('52.80000')));
+ await calculate(db,'owner',data,observation.date,routePoints,s);assert.equal(calls.length,4,'roads cached');
+ const manual=await calculate(db,'owner',{...data,days:[{...c.emptyDay(observation.date),hours:10,projectIds:[a,b]}]},observation.date,[],null);
+ assert.equal(manual.kmOut,60);assert.equal(manual.kmDay,5);assert.equal(manual.kmBack,65);
+ const empty=await calculate(db,'owner',{...data,days:[{...c.emptyDay(observation.date),projectIds:[a,b]}]},observation.date,[],null);
+ assert.equal(empty.kmOut+empty.kmDay+empty.kmBack,0,'selectie zonder werk veroorzaakt geen vergoeding');
+});
+test('alleen kilometercorrectie tijdens import blokkeert geen automatische uren',()=>{
+ const base={...c.emptyContractor(),projects,days:[{...c.emptyDay(observation.date),source:'gps_auto',hours:1,projectIds:[a]}]};
+ const edited=structuredClone(base);edited.days[0].kmOut=60;edited.days[0].kmManual=true;
+ const latest=structuredClone(base);latest.days[0].hours=2;
+ const result=mergeContractorSave(base,edited,latest);
+ assert.equal(result.days[0].hours,2);assert.equal(result.days[0].kmOut,60);assert.equal(result.days[0].gpsManual,undefined);
+});
+
+
+test('dagbevestiging schrijft atomair, weigert verouderde revisie/GPS en factuurweek',async()=>{
+ const data={...c.emptyContractor(),projects,days:[gps.mergeContractorGpsDay(undefined,observation,false)]};
+ const db=database({rev:1,data,invoiceWeeks:{}}),key='users/owner/contractor/private';db.values.set(key+'/gpsDays/'+observation.date,observation);
+ const api=loader({'@/firebase/admin':{initFirebaseAdmin:()=>({firestore:db})},'@/lib/bank-api-auth':{resolveUid:async r=>r.headers.get('authorization')==='Bearer valid'?'owner':null,noStoreHeaders:()=>({'Cache-Control':'no-store'})}})('src/app/api/aannemer/controle/route.ts');
+ const request=(rev=1,evidenceKey=review.contractorEvidenceKey(observation),token='valid')=>new Request('http://localhost/api/aannemer/controle',{method:'POST',headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({date:observation.date,rev,action:'confirm',evidenceKey})});
+ assert.equal((await api.POST(request(1,undefined,'bad'))).status,401);
+ assert.equal((await api.POST(request(0))).status,409);
+ assert.equal((await api.POST(request(1,'old'))).status,409);
+ assert.equal(db.values.get(key).rev,1);
+ assert.equal((await api.POST(request())).status,200);
+ const saved=db.values.get(key);assert.equal(saved.rev,2);assert.equal(saved.data.days[0].gpsManual,true);assert.equal(saved.data.days[0].kmManual,true);
+ assert.equal(review.contractorDayConfirmed(saved.data.days[0],data.profile,observation),true);
+ saved.invoiceWeeks={'2026-12-07':{id:'invoice'}};
+ assert.equal((await api.POST(request(2))).status,409);
 });

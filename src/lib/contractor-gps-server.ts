@@ -3,10 +3,12 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { addDays, amsterdamDayRange, contractorStateSchema, todayAmsterdam, weekDays, type ContractorState, type GpsPoint } from './contractor';
 import { CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
 import { geocodeContractorAddress } from './contractor-geocode';
+import { loadContractorOwnContext } from './contractor-context-server';
+import { calculateContractorTravel } from './contractor-travel-server';
 import { supabaseAdmin } from './supabase-admin';
 
 // Een andere rekenregel herberekent ook eerder opgeslagen automatische dagen.
-const fingerprint = (data: ContractorState): string => createHash('sha256').update(CONTRACTOR_GPS_CALCULATION_VERSION + contractorLocationKey(data)).digest('hex');
+const fingerprint = (data: ContractorState, ownSignature: string): string => createHash('sha256').update(CONTRACTOR_GPS_CALCULATION_VERSION + contractorLocationKey(data) + ownSignature + JSON.stringify(data.days.filter(d => d.startKind).map(d => [d.date,d.startKind,d.startTime]))).digest('hex');
 export interface ContractorGpsSyncResult {
   updatedDays: number;
   warnings: string[];
@@ -81,7 +83,6 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
       try { data.profile.originCoords = (await geocodeContractorAddress(data.profile.originAddress)).coords; }
       catch { warnings.push('Vertrekadres niet herkend; heen-/terugkilometers kunnen ontbreken.'); }
     }
-    const key = fingerprint(data);
     const today = todayAmsterdam();
     let trackingFrom = String(acquired.trackingFrom || '');
     if (!trackingFrom) {
@@ -97,6 +98,9 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
     // starten we bij de administratie, minimaal de afgelopen 30 dagen. Oudere
     // weken openen verruimt het begin blijvend, ook bij later ingevulde adressen.
     const from = [String(acquired.from || today), trackingFrom || today, addDays(today, -30), ...datesInState, ...(week && week <= today ? [week] : [])].sort()[0];
+    const own = await loadContractorOwnContext(firestore, uid, from, today);
+    warnings.push(...own.warnings);
+    const key = fingerprint(data, own.signature);
     const reset = acquired.fingerprint !== key || from < String(acquired.from || today);
     const cursor = reset ? from : String(acquired.cursor || from);
     const backfill = contractorGpsDates(cursor, today, 3);
@@ -104,7 +108,7 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
     const cached = await firestore.getAll(...dates.map(d => ref.collection('gpsDays').doc(d)));
     const due = dates.filter((date, index) => {
       const previous = cached[index].data() as ContractorGpsDay | undefined;
-      return !previous || previous.fingerprint !== key || Date.now() - Date.parse(previous.checkedAt) > (date >= addDays(today, -1) ? 240_000 : 86400_000);
+      return !previous || previous.fingerprint !== key || (data.profile.fixedTravel && !previous.travel?.complete && Boolean(previous.suggestion || data.days.find(d=>d.date===date)?.projectIds.length)) || Date.now() - Date.parse(previous.checkedAt) > (date >= addDays(today, -1) ? 240_000 : 86400_000);
     });
     const observations: ContractorGpsDay[] = [];
     const completed = new Set(dates.filter(d => !due.includes(d)));
@@ -118,8 +122,18 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
         await Promise.all(due.slice(i, i + 4).map(async date => {
           try {
             const points = await loadDay(device.id, date);
+            const day = data.days.find(d => d.date === date);
+            const suggestion = calculateContractorGps(points, data.projects, data.profile.originCoords, {
+              ownSites: own.sites, ownVisits: own.visits[date], startKind: day?.startKind, startTime: day?.startTime,
+            });
+            let travel;
+            const routeWarnings: string[] = [];
+            try { travel = await calculateContractorTravel(firestore, uid, data, date, points, suggestion); }
+            catch { routeWarnings.push('Routeberekening mislukt; bestaande vergoedingskilometers blijven behouden. Probeer GPS bijwerken opnieuw.'); }
+            // Vaste vergoeding mag nooit terugvallen op de feitelijke hotelrit.
+            if (data.profile.fixedTravel && !travel) travel = { origin:data.profile.originAddress,kmOut:0,kmDay:0,kmBack:0,complete:false,legs:[],warnings:[] };
             observations.push({ date, checkedAt: new Date().toISOString(), fingerprint: key, pointCount: points.length,
-              suggestion: calculateContractorGps(points, data.projects, data.profile.originCoords), warnings: [...warnings,
+              suggestion, ...(travel ? {travel} : {}), warnings: [...warnings, ...routeWarnings,
                 ...(!points.length ? ['Geen GPS-punten ontvangen voor deze dag.'] : [])] });
             completed.add(date);
           } catch { warnings.push(`${date}: GPS ophalen mislukt; bestaande uren blijven behouden.`); }
@@ -139,6 +153,11 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
         tx.set(metaRef, { leaseUntil: 0 }, { merge: true });
         return { updatedDays: 0, warnings: ['Projectadres gewijzigd; GPS wordt opnieuw gecontroleerd.'], pending: true };
       }
+      // Een startantwoord tijdens het ophalen wordt bij de volgende beurt verwerkt.
+      if (JSON.stringify(current.days.map(d=>[d.date,d.startKind,d.startTime])) !== JSON.stringify(initial.days.map(d=>[d.date,d.startKind,d.startTime]))) {
+        tx.set(metaRef, {leaseUntil:0}, {merge:true});
+        return {updatedDays:0,warnings:['Startantwoord opgeslagen; opnieuw berekenen.'],pending:true};
+      }
       const located = { ...current, projects: current.projects.map(p => ({ ...p, coords: data.projects.find(v => v.id === p.id)!.coords })), profile: { ...current.profile, originCoords: data.profile.originCoords } };
       const merged = applyContractorGpsObservations(located, observations, currentRaw.invoiceWeeks || {});
       const validated = contractorStateSchema.parse(merged);
@@ -148,7 +167,7 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
       }
       for (const observation of observations) tx.set(ref.collection('gpsDays').doc(observation.date), observation);
       tx.set(metaRef, { fingerprint: key, from, trackingFrom, cursor: nextCursor, locationOffset: offset + missing.length, leaseUntil: 0, checkedAt: new Date().toISOString(), warnings }, { merge: true });
-      return { updatedDays, warnings, pending: nextCursor <= today && nextCursor !== cursor, from };
+      return { updatedDays, warnings, pending: own.pending || (nextCursor <= today && nextCursor !== cursor), from };
     });
   } finally {
     await firestore.runTransaction(async tx => {

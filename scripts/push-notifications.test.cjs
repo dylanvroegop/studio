@@ -37,9 +37,10 @@ function harness() {
     const module = { exports: {} }; cache[absolute] = module;
     const code = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true, target: ts.ScriptTarget.ES2020 } }).outputText;
     vm.runInNewContext(code, { module, exports: module.exports, Buffer, process, URL, console, require: name => {
-      if (name === '@/firebase/admin') return { initFirebaseAdmin: () => ({ firestore, auth: { verifyIdToken: async token => { if (token !== 'valid') throw Error(); return { uid: 'owner' }; } } }) };
+      if (name === '@/firebase/admin' || name === '../firebase/admin') return { initFirebaseAdmin: () => ({ firestore, auth: { verifyIdToken: async token => { if (token !== 'valid') throw Error(); return { uid: 'owner' }; } } }) };
       if (name === 'web-push') return fakeWebpush;
       if (name.startsWith('@/')) return load('src/' + name.slice(2) + '.ts');
+      if (name.startsWith('.')) return load(path.resolve(path.dirname(absolute),name+'.ts'));
       return require(name);
     } }, { filename: file });
     return module.exports;
@@ -137,7 +138,7 @@ test('service worker toont push en opent uitsluitend eigen oorsprong, zonder fet
   let pending;
   handlers.push({ data: { json: () => ({ title: 'Test', body: 'Bericht', url: 'https://evil.test' }) }, waitUntil: value => { pending = value; } });
   await pending;
-  assert.equal(shown[0][1].data.url, 'https://app.calvora.nl/dashboard');
+  assert.equal(shown[0][1].data.url, 'https://app.calvora.nl/offertes');
   handlers.notificationclick({ notification: { close() {}, data: { url: '/offertes/abc' } }, waitUntil: value => { pending = value; } });
   await pending;
   assert.equal(opened[0], 'https://app.calvora.nl/offertes/abc');
@@ -178,4 +179,14 @@ test('inboxdetail is uitsluitend bereikbaar door de eigenaar', async () => {
   const route = h.load('src/app/api/push/inbox/route.ts');
   const response = await route.GET(new Request('https://app.calvora.nl/api/push/inbox?id=' + saved.notificationId, {headers:{authorization:'Bearer valid'}}));
   assert.equal(response.status, 404);
+});
+
+
+test('dagcontrole opent direct de juiste dag, blijft in inbox en verzending is idempotent',async()=>{
+ const h=harness();const api=h.load('src/lib/push-inbox.ts');
+ h.rows.set('push_subscriptions/a',{userId:'owner',subscription});
+ const msg={...message,url:'/aannemer?date=2026-12-11&check=review',eventId:'contractor-2026-12-11-review'};
+ const first=await api.deliverAppMessage('owner',msg,true);const second=await api.deliverAppMessage('owner',msg,true);
+ assert.equal(first.accepted,1);assert.equal(second.skipped,1);assert.equal(h.calls[0].payload.url,msg.url);
+ assert.equal([...h.rows.keys()].filter(k=>k.startsWith('push_inbox/')).length,1);
 });

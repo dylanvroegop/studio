@@ -1,7 +1,8 @@
 import { contractorStateSchema, type ContractorState } from './contractor';
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'kmOut', 'kmDay', 'kmBack', 'source', 'gpsManual', 'projectHours'];
+const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'source', 'gpsManual', 'projectHours'];
+const kmKeys = ['kmOut', 'kmDay', 'kmBack', 'kmManual'];
 const time = (day: Record<string, unknown> | undefined): Record<string, unknown> => Object.fromEntries(timeKeys.map(k => [k, day?.[k]]));
 
 // Een achtergrondimport mag Opslaan niet laten mislukken of nieuwe GPS-dagen
@@ -25,7 +26,11 @@ export function mergeContractorSave(base: ContractorState, edited: ContractorSta
         for (const key of timeKeys) { if (ours[key] === undefined) delete result[key]; else result[key] = ours[key]; }
         result.source = 'manual'; result.gpsManual = true;
       }
-      for (const key of ['note', 'materials']) {
+      if (!equal(Object.fromEntries(kmKeys.map(k=>[k,ours[k]])), Object.fromEntries(kmKeys.map(k=>[k,before?.[k]])))) {
+        for (const key of kmKeys) { if (ours[key]===undefined) delete result[key]; else result[key]=ours[key]; }
+        result.kmManual=true;
+      }
+      for (const key of ['note', 'materials', 'startKind','startTime','startAnsweredAt','reviewedAt','reviewedDayKey','reviewedGpsKey']) {
         const value = merge(before?.[key], ours[key], theirs[key], key);
         if (value === undefined) delete result[key]; else result[key] = value;
       }

@@ -14,6 +14,7 @@ export const contractorProfileSchema = z.object({
   kvk: text(30), vatNumber: text(40), email: text(200),
   rate: moneyRate, kmRate: moneyRate, vatMode: z.enum(['reverse', '21']),
   originAddress: text(300), originCoords: coord,
+  fixedTravel: z.boolean().optional(),
 });
 export const contractorProjectSchema = z.object({
   id, name: text(120), address: text(300), coords: coord, active: z.boolean(),
@@ -34,6 +35,13 @@ export const contractorDaySchema = z.object({
   kmDay: z.number().min(0).max(2000), kmBack: z.number().min(0).max(2000),
   note: text(300), source: z.enum(['manual', 'gps', 'gps_auto']),
   gpsManual: z.boolean().optional(),
+  kmManual: z.boolean().optional(),
+  startKind: z.enum(['contractor', 'own', 'off']).optional(),
+  startTime: clock.optional(),
+  startAnsweredAt: text(40).optional(),
+  reviewedAt: text(40).optional(),
+  reviewedDayKey: text(20000).optional(),
+  reviewedGpsKey: text(20000).optional(),
   projectHours: z.record(id, z.number().min(0).max(24)).optional(),
   materials: z.array(contractorMaterialSchema).max(100).optional(),
 }).refine(v => !v.start || !v.end || v.end > v.start, 'Eindtijd moet na de begintijd liggen')
@@ -206,6 +214,9 @@ export type GpsPoint = { latitude: number; longitude: number; recorded_at: strin
 export type GpsSuggestion = {
   start: string; end: string; hours: number; projectIds: string[]; projectHours: Record<string, number>;
   firstArrival?: string; outboundStartUncertain?: boolean;
+  workMinutes?: number; ownClientMinutes?: number;
+  ownVisits?: Array<{ name: string; start: string; end: string }>;
+  visits?: Array<{ projectId: string; startAt: string; endAt: string }>;
   kmOut: number | null; kmDay: number; kmBack: number | null; warnings: string[];
 };
 function distance(a: ContractorCoords, b: ContractorCoords): number {

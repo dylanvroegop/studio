@@ -8,7 +8,7 @@ import { readContractorGpsWeek, syncContractorGps } from '@/lib/contractor-gps-s
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
 const input = z.object({ week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => {
   const d = new Date(v + 'T12:00:00Z');
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v && mondayOf(v) === v;

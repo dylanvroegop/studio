@@ -6,7 +6,7 @@ import { z } from 'zod';
 export const inboxMessageSchema = pushMessageSchema.extend({ body: z.string().trim().min(1).max(20000) });
 export type InboxMessage = z.infer<typeof inboxMessageSchema>;
 
-export async function deliverAppMessage(uid: string, input: InboxMessage) {
+export async function deliverAppMessage(uid: string, input: InboxMessage, direct = false) {
   const message = inboxMessageSchema.parse(input);
   const id = pushId(message.eventId);
   const { firestore } = initFirebaseAdmin();
@@ -19,6 +19,6 @@ export async function deliverAppMessage(uid: string, input: InboxMessage) {
     return message;
   });
   const summary = saved.body.length > 260 ? saved.body.slice(0, 257) + '…' : saved.body;
-  const result = await sendUserPush(uid, { ...saved, body: summary, url: `/meldingen?id=${id}` });
+  const result = await sendUserPush(uid, { ...saved, body: summary, url: direct ? saved.url : `/meldingen?id=${id}` });
   return { ...result, notificationId: id, saved: true };
 }

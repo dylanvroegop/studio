@@ -10,6 +10,7 @@ import { ContractorMaterials } from '@/components/contractor/ContractorMaterials
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { contractorDayConfirmed, contractorEvidenceKey } from '@/lib/contractor-review';
 import { contractorGpsHours, type ContractorGpsDay } from '@/lib/contractor-gps';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -54,6 +55,8 @@ export default function AannemerPage() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState('week');
   const [selectedDate, setSelectedDate] = useState(todayAmsterdam);
+  const [startTime, setStartTime] = useState('07:30');
+  const [startCheck, setStartCheck] = useState(false);
   const [gpsDays, setGpsDays] = useState<ContractorGpsDay[]>([]);
   const [gpsStatus, setGpsStatus] = useState('');
   const [savedVersion, setSavedVersion] = useState(0);
@@ -113,7 +116,10 @@ export default function AannemerPage() {
     request('/api/aannemer').then((r: ApiData) => {
       if (cancelled) return;
       setData(r.data); savedData.current = r.data; setRev(r.rev); setLockedWeeks(r.invoiceWeeks); setDirty(false);
-      setTaskProject(''); setSelectedDate(todayAmsterdam()); setGps(null);
+      setTaskProject('');
+      const params = new URLSearchParams(window.location.search), date=params.get('date');
+      setSelectedDate(date && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) ? date : todayAmsterdam());
+      setStartCheck(params.get('check')==='start'); setGps(null);
     }).catch((e: Error) => { if (!cancelled) setError(e.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -171,12 +177,13 @@ export default function AannemerPage() {
     if (dayLocked) return;
     change(old => {
       const existing = old.days.find(d => d.date === selectedDate) || emptyDay(selectedDate);
-      return { ...old, days: [...old.days.filter(d => d.date !== selectedDate), { ...existing, ...patch, ...(!patch.source && ['start', 'end', 'breakMinutes', 'hours', 'projectIds', 'projectHours', 'kmOut', 'kmDay', 'kmBack'].some(key => key in patch) ? { source: 'manual' as const, gpsManual: true } : patch.source === 'manual' ? { gpsManual: true } : {}) }] };
+      return { ...old, days: [...old.days.filter(d => d.date !== selectedDate), { ...existing, ...patch, ...(['kmOut','kmDay','kmBack'].some(key => key in patch) ? {kmManual:true} : {}), ...(!patch.source && ['start', 'end', 'breakMinutes', 'hours', 'projectIds', 'projectHours'].some(key => key in patch) ? { source: 'manual' as const, gpsManual: true } : patch.source === 'manual' ? { gpsManual: true } : {}) }] };
     });
   }
   function changeTime(patch: Partial<Pick<ContractorDay, 'start' | 'end' | 'breakMinutes'>>) {
     const next = { ...day, ...patch };
-    const hours = hoursFromTimes(next.start, next.end, next.breakMinutes);
+    const hours = Math.round(Math.max(0, hoursFromTimes(next.start, next.end, 0) * 60 - next.breakMinutes
+      - (gpsDay?.suggestion?.ownClientMinutes || 0)) / 60 * 100) / 100;
     const projectHours = day.projectHours && day.projectIds.length === 1
       ? { [day.projectIds[0]]: hours }
       : day.projectHours && day.source !== 'manual' && !projectHoursIssue(day) && (day.hours > 0 || hours === 0)
@@ -222,6 +229,16 @@ export default function AannemerPage() {
     if (result.data) { setData(result.data); savedData.current = result.data; }
     setRev(result.rev); setDirty(false); setMessage('Opgeslagen.'); setSavedVersion(v => v + 1);
     return result.rev;
+  }
+  async function reviewDay(action: 'confirm' | 'start', kind?: 'contractor' | 'own' | 'off') {
+    await run(action==='confirm'?'Dag bevestigen':'Start opslaan', async()=>{
+      const savedRev=await save();
+      const result=await request('/api/aannemer/controle',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({date:selectedDate,rev:savedRev,action,kind,time:startTime,evidenceKey:contractorEvidenceKey(gpsDay)})});
+      setData(result.data);savedData.current=result.data;setRev(result.rev);setDirty(false);
+      setStartCheck(false);setSavedVersion(v=>v+1);
+      setMessage(action==='confirm'?'Dag bevestigd. Uren en kilometers staan vast; een nieuw GPS-voorstel wordt apart getoond.':'Startantwoord opgeslagen. GPS controleert de dag opnieuw.');
+    });
   }
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label); setError(''); setMessage('');
@@ -288,7 +305,7 @@ export default function AannemerPage() {
     if (!gps || dayLocked) return;
     const hours = contractorGpsHours(gps, day.breakMinutes);
     changeDay({ start: gps.start, end: gps.end, hours, projectIds: gps.projectIds, projectHours: gpsNetHours,
-      kmOut: gps.kmOut ?? day.kmOut, kmDay: gps.kmDay, kmBack: gps.kmBack ?? day.kmBack, source: 'gps', gpsManual: true });
+      kmOut: gpsDay?.travel?.complete ? gpsDay.travel.kmOut : day.kmOut, kmDay: gpsDay?.travel?.complete ? gpsDay.travel.kmDay : day.kmDay, kmBack: gpsDay?.travel?.complete ? gpsDay.travel.kmBack : day.kmBack, source: 'gps', gpsManual: true, kmManual: false });
     setGps(null); setMessage('GPS-voorstel toegepast. Controleer de uren en ritten en sla op.');
   }
   async function calculateCommute() {
@@ -308,7 +325,7 @@ export default function AannemerPage() {
         calc(data.profile.originAddress, projects[0].address),
         calc(projects[projects.length - 1].address, data.profile.originAddress),
       ]);
-      changeDay({ kmOut, kmBack }); setMessage('Heen- en terugrit berekend op basis van de route. Controleer de werkelijke kilometers.');
+      changeDay({ kmOut, kmBack }); setMessage('Heen- en terugrit berekend op basis van de route. Dit zijn de afgesproken vergoedingskilometers, ook bij verblijf in een hotel.');
     });
   }
   function addProject() {
@@ -443,6 +460,22 @@ export default function AannemerPage() {
                 <Button variant="outline" size="sm" disabled={dayLocked || selectedDate > today} onClick={gpsSuggestion}><MapPin className="mr-1 h-4 w-4" />GPS-voorstel</Button>
               </div>
               <fieldset disabled={dayLocked} className="space-y-4">
+                <div className="space-y-3 rounded-md border p-3 text-sm">
+                  <div className="flex justify-between gap-2"><h3 className="font-medium">Dagcontrole</h3><span>{contractorDayConfirmed(day,data.profile,gpsDay)?'Bevestigd':day.reviewedAt?'Opnieuw controleren':'Nog niet bevestigd'}</span></div>
+                  <p>{day.start || '–'}–{day.end || '–'} · {duration(day.hours)} · {fmt(dayKm(day))} km · {euro(dayKm(day)*data.profile.kmRate)} kilometervergoeding</p>
+                  {(gpsDay?.suggestion?.ownVisits || []).map((v,i)=><p key={i} className="text-xs text-muted-foreground">Eigen klant: {v.name} · {v.start}–{v.end}</p>)}
+                  {day.reviewedAt && !contractorDayConfirmed(day,data.profile,gpsDay) && <p className="text-xs">Gegevens of GPS-voorstel gewijzigd. Je bevestigde uren en kilometers zijn behouden. Controleer het verschil hieronder.</p>}
+                  <Button disabled={selectedDate>today || !!allocationIssue || contractorDayConfirmed(day,data.profile,gpsDay)} onClick={()=>reviewDay('confirm')}>Klopt, dag bevestigen</Button>
+                  <details open={startCheck || undefined}>
+                    <summary className="cursor-pointer text-muted-foreground">Begintijd / eerst eigen klant</summary>
+                    <div className="mt-2 space-y-2">
+                      <p className="text-xs">Op een aannemersdag telt de eerste rit mee. Eerst eigen klant? Dan start de aannemer bij het eerste aannemersproject.</p>
+                      <Field label="Begonnen / vertrokken om"><Input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} /></Field>
+                      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!startTime} onClick={()=>reviewDay('start','contractor')}>Begonnen voor aannemer</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','own')}>Eerst eigen klant</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','off')}>Vandaag vrij</Button></div>
+                      {day.startAnsweredAt && <p className="text-xs text-muted-foreground">Opgeslagen: {day.startKind==='own'?'eerst eigen klant':day.startKind==='off'?'vrij':`begonnen om ${day.startTime}`}. Handmatig gecorrigeerde uren blijven behouden.</p>}
+                    </div>
+                  </details>
+                </div>
                 <div className="space-y-2"><p className="text-sm text-muted-foreground">Projecten (selecteer in bezoekvolgorde)</p>
                   {!activeProjects.length && <Button variant="outline" onClick={() => setTab('projects')}>Project toevoegen</Button>}
                   {data.projects.filter(p => p.active || day.projectIds.includes(p.id)).map(p => <div key={p.id} className="flex items-center gap-2 rounded-md border p-2">
@@ -457,11 +490,11 @@ export default function AannemerPage() {
                   <div className="flex justify-between gap-2"><span>{day.source === 'gps_auto' ? 'Automatisch ingevuld' : 'Handmatig / gecontroleerd'}</span><strong>{fmt(day.hours)} uur</strong></div>
                   {gpsDay.suggestion && <>
                     <p className="text-xs text-muted-foreground">{gpsDay.suggestion.start}–{gpsDay.suggestion.end} = {duration(contractorGpsHours(gpsDay.suggestion, 0))} · {day.breakMinutes} min pauze/privé afgetrokken · verschil {fmt(day.hours - contractorGpsHours(gpsDay.suggestion, day.breakMinutes))} uur</p>
-                    {gpsDay.suggestion.firstArrival && <p className="text-xs text-muted-foreground">Eerste project: {gpsDay.suggestion.firstArrival}. De eerste rit telt mee bij dit project.</p>}
-                    <p className="text-xs text-muted-foreground">Alles vanaf de eerste rit tot het laatste werkvertrek telt mee, ook materiaal halen en ritten tussendoor.</p>
+                    {gpsDay.suggestion.firstArrival && <p className="text-xs text-muted-foreground">Eerste aannemersproject: {gpsDay.suggestion.firstArrival}. Bij een eigen klant vooraf telt de rit daarvoor niet als aannemersarbeid.</p>}
+                    <p className="text-xs text-muted-foreground">Materiaal halen en tussenritten voor de aannemer tellen mee. Eigen klanturen en wisselritten worden apart gehouden.</p>
                     {gpsDay.suggestion.projectIds.map(id => <div key={id} className="flex justify-between gap-2 text-xs"><span>{projectName(id)}</span><span>{fmt(distributeProjectHours(gpsDay.suggestion!.projectIds, gpsDay.suggestion!.projectHours, contractorGpsHours(gpsDay.suggestion!, day.breakMinutes))[id])} uur GPS</span></div>)}
                   </>}
-                  {[...gpsDay.warnings, ...(gpsDay.suggestion?.warnings || [])].map((warning, index) => <p key={index} className="text-xs text-muted-foreground">{warning}</p>)}
+                  {[...gpsDay.warnings, ...(gpsDay.suggestion?.warnings || []).filter(w=>!data.profile.fixedTravel || !w.toLowerCase().includes('kilometer')), ...(gpsDay.travel?.warnings || [])].map((warning, index) => <p key={index} className="text-xs text-muted-foreground">{warning}</p>)}
                 </div>}
                 {gps && <div className="space-y-2 rounded-md border border-primary/50 p-3 text-sm">
                   <p className="font-medium">GPS-voorstel</p>
@@ -475,7 +508,7 @@ export default function AannemerPage() {
                   <div className="flex gap-2"><Button size="sm" onClick={applyGps}>Toepassen</Button><Button size="sm" variant="ghost" onClick={() => setGps(null)}>Negeren</Button></div>
                 </div>}
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Field label="Vertrek eerste rit"><Input type="time" value={day.start} onChange={e => changeTime({ start: e.target.value })} /></Field>
+                  <Field label="Begin aannemersuren"><Input type="time" value={day.start} onChange={e => changeTime({ start: e.target.value })} /></Field>
                   <Field label="Vertrek laatste project"><Input type="time" value={day.end} onChange={e => changeTime({ end: e.target.value })} /></Field>
                   <Field label="Pauze / privé (min)"><Input type="number" min={0} max={1440} value={day.breakMinutes} onChange={e => changeTime({ breakMinutes: Math.round(clamp(e.target.value, 1440)) })} /></Field>
                   <Field label="Factureerbare uren"><Input type="number" min={0} max={24} step="0.01" value={day.hours} onChange={e => changeTotalHours(e.target.value)} /></Field>
@@ -503,7 +536,7 @@ export default function AannemerPage() {
                     onClick={() => changeDay({ projectHours: undefined, source: 'manual' })}>Verdeling wissen</Button>}
                   <p className="text-xs text-muted-foreground">De uren per project moeten samen gelijk zijn aan de factureerbare uren. GPS kan de verdeling invullen; handmatig corrigeren blijft mogelijk.</p>
                 </div>}
-                <p className="text-xs text-muted-foreground">Werkuren = laatste werkvertrek − vertrek eerste rit − ingevulde pauze/privétijd. De heenrit, materiaal halen en tussenritten tellen mee. Alleen de laatste rit naar hotel/thuis valt erbuiten.</p>
+                <p className="text-xs text-muted-foreground">De eerste rit en tussenritten voor de aannemer tellen mee. Eerst eigen klant: start bij het eerste aannemersproject. Eigen klanturen, wisselritten, pauze/privé en de laatste rit naar hotel/thuis tellen niet mee. Controleer de uren bij een handmatige tijdwijziging.</p>
                 <ContractorMaterials key={selectedDate} rows={day.materials || []} projects={data.projects}
                   dayProjectIds={day.projectIds} locked={dayLocked} busy={!!busy}
                   request={request} run={run} onChange={materials => changeDay({ materials })} />
@@ -512,6 +545,7 @@ export default function AannemerPage() {
                   <Field label="Tussendoor (km)"><Input type="number" min={0} max={2000} step="0.1" value={day.kmDay} onChange={e => changeDay({ kmDay: clamp(e.target.value, 2000) })} /></Field>
                   <Field label="Terug (km)"><Input type="number" min={0} max={2000} step="0.1" value={day.kmBack} onChange={e => changeDay({ kmBack: clamp(e.target.value, 2000) })} /></Field>
                 </div>
+                {data.profile.fixedTravel && <div className="space-y-1 text-xs text-muted-foreground"><p>Vaste vergoeding: {data.profile.originAddress} → eerste klus → tussenstops → laatste klus → Lelystad. Hotel en eigen klant vooraf veranderen deze vergoeding niet.</p>{gpsDay?.travel?.legs.map((l,i)=><p key={i}>{l.from} → {l.to}: {fmt(l.km)} km</p>)}</div>}
                 <Button variant="outline" size="sm" onClick={calculateCommute}>Heen/terug berekenen</Button>
                 <Field label="Notitie (optioneel)"><Input maxLength={300} value={day.note} onChange={e => changeDay({ note: e.target.value })} /></Field>
                 <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">{fmt(dayKm(day))} km · {fmt(day.hours)} uur</span>
@@ -610,6 +644,8 @@ export default function AannemerPage() {
             </Panel>
             <Panel>
               <h2 className="font-semibold">Vertrekadres (optioneel)</h2>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!data.profile.fixedTravel} onChange={e=>changeProfile({fixedTravel:e.target.checked})} />Automatisch vaste heen/terugvergoeding vanaf dit adres</label>
+              <p className="text-xs text-muted-foreground">Dagcontrole: maandag t/m zaterdag. Startvraag 07:30 bij onzekere start; dagcontrole 18:00. Zet meldingen aan bij Instellingen → Meldingen.</p>
               <Field label="Adres voor kilometerberekening"><Input maxLength={300} placeholder="Straat, huisnummer, postcode, plaats" value={data.profile.originAddress} onChange={e => changeProfile({ originAddress: e.target.value, originCoords: null })} /></Field>
               <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => linkAddress(data.profile.originAddress)} disabled={!data.profile.originAddress.trim()}>{data.profile.originCoords ? 'GPS opnieuw koppelen' : 'Koppel GPS-adres'}</Button>
                 <Button size="sm" variant="ghost" onClick={() => captureLocation()}>GPS hier vastleggen</Button></div>
