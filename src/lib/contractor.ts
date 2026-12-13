@@ -205,6 +205,7 @@ export function mapsRoute(address: string): string {
 export type GpsPoint = { latitude: number; longitude: number; recorded_at: string; speed_kmh?: number | null; accuracy_m?: number | null };
 export type GpsSuggestion = {
   start: string; end: string; hours: number; projectIds: string[]; projectHours: Record<string, number>;
+  firstArrival?: string; outboundStartUncertain?: boolean;
   kmOut: number | null; kmDay: number; kmBack: number | null; warnings: string[];
 };
 function distance(a: ContractorCoords, b: ContractorCoords): number {

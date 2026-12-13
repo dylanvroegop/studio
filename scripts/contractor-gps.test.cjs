@@ -32,9 +32,50 @@ test('zelfde bezoekherkenning als klanten, alleen projecttijd en tussenritten', 
  assert.deepEqual(suggestion.projectHours, { [a]: .5, [b]: .83 });
  assert.equal(c.projectHoursTotal(suggestion.projectHours), suggestion.hours);
 });
-test('lange onderbreking op hetzelfde project wordt niet als werk gerekend', () => {
+test('materiaalrit of GPS-gat op hetzelfde project telt volledig mee', () => {
  const s = gps.calculateContractorGps([point('07:00'), point('07:10'), point('12:00'), point('12:10')], projects, null);
- assert.equal(s.hours, .33); assert.ok(s.warnings.some(w => w.includes('290 minuten')));
+ assert.equal(s.hours, 5.17); assert.equal(s.projectHours[a], 5.17);
+ assert.ok(!s.warnings.some(w => w.includes('niet als werktijd')));
+});
+test('07:17–17:56 telt 10,65 uur bij ontbrekende heenrit; alle tussentijd telt, terugrit niet', () => {
+ const s = gps.calculateContractorGps([
+  point('05:30',52.8), point('05:40',52.8), // hotel voor de eerste aankomst
+  point('06:17'), point('06:27'), point('07:45'), point('07:55'), // 78 minuten materiaal/GPS-gat
+  point('16:46',52.4), point('16:56',52.4), // laatste project; ook lange tussenrit telt
+  point('17:10',52.8), point('17:20',52.8), // hotel na het laatste vertrek
+ ], projects, {lat:52.8,lng:5});
+ assert.equal(s.start,'07:17'); assert.equal(s.end,'17:56'); assert.equal(s.hours,10.65);
+ assert.equal(c.projectHoursTotal(s.projectHours),10.65);
+ assert.equal(gps.contractorGpsHours(s,30),10.15);
+ assert.equal(gps.contractorGpsHours(s,0),10.65);
+ assert.equal(s.outboundStartUncertain,true);
+});
+test('eerste rit telt bij eerste project; nachtelijke stilstand en laatste hotelrit tellen niet mee', () => {
+ const driving=(clock,lat)=>({...point(clock,lat),speed_kmh:30});
+ const s=gps.calculateContractorGps([
+  point('00:00',52.8),point('06:00',52.8),point('06:10',52.8),
+  driving('06:11',52.79),driving('06:12',52.78),
+  point('06:17'),point('06:27'),point('16:46',52.4),point('16:56',52.4),
+  driving('17:00',52.6),point('17:20',52.8),point('17:30',52.8),
+ ],projects,{lat:52.8,lng:5});
+ assert.equal(s.start,'07:10'); assert.equal(s.firstArrival,'07:17'); assert.equal(s.end,'17:56');
+ assert.equal(s.hours,10.77); assert.equal(s.projectHours[a],.28);
+ assert.equal(c.projectHoursTotal(s.projectHours),10.77); assert.equal(s.outboundStartUncertain,false);
+});
+test('tracker begint al onderweg: beschikbare heenrit telt, ontbrekend vertrek blijft expliciet onzeker', () => {
+ const s=gps.calculateContractorGps([
+  {...point('06:01',52.7),speed_kmh:25}, {...point('06:02',52.69),speed_kmh:25},
+  point('06:17'),point('06:27'),point('16:46',52.4),point('16:56',52.4),
+ ],projects,null);
+ assert.equal(s.start,'07:01'); assert.equal(s.hours,10.92); assert.equal(s.outboundStartUncertain,true);
+ assert.ok(s.warnings.some(w=>w.includes('eerdere reistijd kan ontbreken')));
+});
+test('losse snelheidsruis voor de eerste rit vervroegt de werkdag niet', () => {
+ const s=gps.calculateContractorGps([
+  {...point('00:01',52.7),speed_kmh:25}, point('00:02',52.7),
+  point('06:17'),point('06:27'),
+ ],projects,null);
+ assert.equal(s.start,'07:17'); assert.equal(s.hours,.17); assert.equal(s.outboundStartUncertain,true);
 });
 test('passeren, ruis en dubbele adressen leveren geen automatische werkuren op', () => {
  assert.equal(gps.calculateContractorGps([point('07:00'), point('07:05')], projects, null), null);
@@ -64,8 +105,11 @@ test('weggevallen match wist alleen afgeleide uren; geen GPS-data behoudt oude u
  const empty = gps.mergeContractorGpsDay(day, {...observation,suggestion:null},false);
  assert.equal(empty.hours,0); assert.equal(c.contractorDaySchema.safeParse(empty).success,true);
 });
-test('pauze gaat af van gemeten tijd, niet van start-eind inclusief GPS-gaten', () => {
- assert.equal(gps.contractorGpsHours({...suggestion,hours:2,start:'08:00',end:'16:00'},30),1.5);
+test('alleen expliciete pauze wordt afgetrokken, vóór afronding naar decimale uren', () => {
+ const s = {...suggestion,hours:10.63,start:'07:17',end:'17:55'};
+ assert.equal(gps.contractorGpsHours(s,1),10.62);
+ assert.equal(gps.contractorGpsHours(s,30),10.13);
+ assert.equal(gps.contractorGpsHours(s,1440),0);
 });
 
 // Integratietest: echte synchronisatiefunctie met een transactionele documentstub
@@ -109,6 +153,33 @@ test('server koppelt later adres, herkent eerdere dag en bewaart handmatige invo
 });
 
 const {mergeContractorSave}=load('src/lib/contractor-save.ts');
+test('nieuwe rekenregel herberekent gecachte automatische dagen en herstart de historische scan',async()=>{
+ const today=c.todayAmsterdam(), date=c.addDays(today,-2), from=c.addDays(today,-30);
+ const oldDay={...c.emptyDay(date),source:'gps_auto',start:'07:17',end:'17:56',hours:9.35,projectIds:[a],projectHours:{[a]:9.35}};
+ const data={...c.emptyContractor(),projects:[projects[0]],days:[oldDay]};
+ const db=database({rev:1,data,invoiceWeeks:{}}), key='users/owner/contractor/private';
+ const legacy=require('node:crypto').createHash('sha256').update(gps.contractorLocationKey(data)).digest('hex');
+ db.values.set('users/owner/contractor/gpsSync',{fingerprint:legacy,from,trackingFrom:from,cursor:c.addDays(today,1)});
+ db.values.set(key+'/gpsDays/'+date,{...observation,date,checkedAt:new Date().toISOString(),fingerprint:legacy,suggestion:{...suggestion,start:oldDay.start,end:oldDay.end,hours:9.35}});
+ const oldEnv={...process.env}, oldFetch=global.fetch; let reread=0;
+ process.env.CALVORA_USER_ID='owner';process.env.TRACCAR_API_TOKEN='test';process.env.TRACCAR_SERVER_URL='https://tracker.test';process.env.TRACCAR_DEVICE_IDENTIFIER='device';
+ global.fetch=async url=>{
+  if(String(url).includes('/api/devices'))return{ok:true,json:async()=>[{id:1,uniqueId:'device'}]};
+  const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date(new URL(url).searchParams.get('from')));
+  if(d===date)reread++;
+  return{ok:true,json:async()=>d===date?['06:17','06:27','16:46','16:56'].map(t=>({...point(t,52.2,date),deviceTime:point(t,52.2,date).recorded_at,speed:0})):[]};
+ };
+ try{
+  const server=loader({'firebase-admin/firestore':{FieldValue:{serverTimestamp:()=> 'timestamp'}},'./supabase-admin':{supabaseAdmin:{}}})('src/lib/contractor-gps-server.ts');
+  await server.syncContractorGps(db,'owner',c.mondayOf(date));
+  const updated=db.values.get(key).data.days.find(d=>d.date===date);
+  assert.equal(updated.hours,10.65);assert.equal(updated.projectHours[a],10.65);assert.equal(updated.source,'gps_auto');
+  assert.equal(db.values.get('users/owner/contractor/gpsSync').cursor,c.addDays(from,3));
+  assert.notEqual(db.values.get(key+'/gpsDays/'+date).fingerprint,legacy);assert.equal(reread,1);
+  await server.syncContractorGps(db,'owner',c.mondayOf(date));assert.equal(reread,1);
+ }finally{global.fetch=oldFetch;process.env=oldEnv;}
+});
+
 test('Opslaan voegt nieuwe achtergronduren samen met persoonlijke edits zonder verlies',()=>{
  const base={...c.emptyContractor(),projects,days:[]};
  const edited=structuredClone(base); edited.profile.name='Nieuwe naam';

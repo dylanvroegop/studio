@@ -19,6 +19,7 @@ import { ChevronLeft, ChevronRight, MapPin, Mic, Navigation, Plus, ReceiptText, 
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
 const fmt = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 2 }).format(n);
+const duration = (hours: number) => { const minutes = Math.round(hours * 60); return `${Math.floor(minutes / 60)} uur ${minutes % 60} min`; };
 const shortDate = (d: string) => new Intl.DateTimeFormat('nl-NL', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' }).format(new Date(d + 'T12:00:00Z'));
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 text-sm';
 const MAX_AUDIO = 3_500_000;
@@ -175,9 +176,7 @@ export default function AannemerPage() {
   }
   function changeTime(patch: Partial<Pick<ContractorDay, 'start' | 'end' | 'breakMinutes'>>) {
     const next = { ...day, ...patch };
-    const measured = gpsDay?.suggestion;
-    const hours = !('start' in patch) && !('end' in patch) && day.source !== 'manual' && measured
-      ? contractorGpsHours(measured, next.breakMinutes) : hoursFromTimes(next.start, next.end, next.breakMinutes);
+    const hours = hoursFromTimes(next.start, next.end, next.breakMinutes);
     const projectHours = day.projectHours && day.projectIds.length === 1
       ? { [day.projectIds[0]]: hours }
       : day.projectHours && day.source !== 'manual' && !projectHoursIssue(day) && (day.hours > 0 || hours === 0)
@@ -454,10 +453,12 @@ export default function AannemerPage() {
                 </div>
                 {gpsDay && <div className="space-y-2 rounded-md border p-3 text-sm">
                   <p className="text-xs text-muted-foreground">Gemeten om {new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(gpsDay.checkedAt))}</p>
-                  <div className="flex justify-between gap-2"><span>GPS gemeten</span><strong>{gpsDay.suggestion ? fmt(contractorGpsHours(gpsDay.suggestion, day.breakMinutes)) + ' uur' : 'Geen bezoek herkend'}</strong></div>
+                  <div className="flex justify-between gap-2"><span>Werkdag volgens GPS</span><strong>{gpsDay.suggestion ? fmt(contractorGpsHours(gpsDay.suggestion, day.breakMinutes)) + ' uur' : 'Geen bezoek herkend'}</strong></div>
                   <div className="flex justify-between gap-2"><span>{day.source === 'gps_auto' ? 'Automatisch ingevuld' : 'Handmatig / gecontroleerd'}</span><strong>{fmt(day.hours)} uur</strong></div>
                   {gpsDay.suggestion && <>
-                    <p className="text-xs text-muted-foreground">{gpsDay.suggestion.start}–{gpsDay.suggestion.end} · {day.breakMinutes} min pauze afgetrokken · verschil {fmt(day.hours - contractorGpsHours(gpsDay.suggestion, day.breakMinutes))} uur</p>
+                    <p className="text-xs text-muted-foreground">{gpsDay.suggestion.start}–{gpsDay.suggestion.end} = {duration(contractorGpsHours(gpsDay.suggestion, 0))} · {day.breakMinutes} min pauze/privé afgetrokken · verschil {fmt(day.hours - contractorGpsHours(gpsDay.suggestion, day.breakMinutes))} uur</p>
+                    {gpsDay.suggestion.firstArrival && <p className="text-xs text-muted-foreground">Eerste project: {gpsDay.suggestion.firstArrival}. De eerste rit telt mee bij dit project.</p>}
+                    <p className="text-xs text-muted-foreground">Alles vanaf de eerste rit tot het laatste werkvertrek telt mee, ook materiaal halen en ritten tussendoor.</p>
                     {gpsDay.suggestion.projectIds.map(id => <div key={id} className="flex justify-between gap-2 text-xs"><span>{projectName(id)}</span><span>{fmt(distributeProjectHours(gpsDay.suggestion!.projectIds, gpsDay.suggestion!.projectHours, contractorGpsHours(gpsDay.suggestion!, day.breakMinutes))[id])} uur GPS</span></div>)}
                   </>}
                   {[...gpsDay.warnings, ...(gpsDay.suggestion?.warnings || [])].map((warning, index) => <p key={index} className="text-xs text-muted-foreground">{warning}</p>)}
@@ -467,14 +468,14 @@ export default function AannemerPage() {
                   <p>{gps.start} – {gps.end} · {fmt(gps.hours)} uur vóór pauzes</p>
                   <div className="space-y-1">
                     {gps.projectIds.map(projectId => <div key={projectId} className="flex justify-between gap-2"><span>{projectName(projectId)}</span><strong>{fmt(gpsNetHours[projectId] ?? 0)} uur</strong></div>)}
-                    <p className="text-xs text-muted-foreground">Na pauze; reistijd tussen projecten telt bij het volgende project. Pauze is naar verhouding verdeeld.</p>
+                    <p className="text-xs text-muted-foreground">Tussentijd telt bij het volgende bezochte project. Pauze/privé is naar verhouding verdeeld.</p>
                   </div>
                   <p>Heen: {gps.kmOut == null ? 'onbekend' : fmt(gps.kmOut) + ' km'} · Tussendoor: {fmt(gps.kmDay)} km · Terug: {gps.kmBack == null ? 'onbekend' : fmt(gps.kmBack) + ' km'}</p>
                   {gps.warnings.map(w => <p key={w} className="text-xs text-muted-foreground">{w}</p>)}
                   <div className="flex gap-2"><Button size="sm" onClick={applyGps}>Toepassen</Button><Button size="sm" variant="ghost" onClick={() => setGps(null)}>Negeren</Button></div>
                 </div>}
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Field label="Start op project"><Input type="time" value={day.start} onChange={e => changeTime({ start: e.target.value })} /></Field>
+                  <Field label="Vertrek eerste rit"><Input type="time" value={day.start} onChange={e => changeTime({ start: e.target.value })} /></Field>
                   <Field label="Vertrek laatste project"><Input type="time" value={day.end} onChange={e => changeTime({ end: e.target.value })} /></Field>
                   <Field label="Pauze / privé (min)"><Input type="number" min={0} max={1440} value={day.breakMinutes} onChange={e => changeTime({ breakMinutes: Math.round(clamp(e.target.value, 1440)) })} /></Field>
                   <Field label="Factureerbare uren"><Input type="number" min={0} max={24} step="0.01" value={day.hours} onChange={e => changeTotalHours(e.target.value)} /></Field>
@@ -502,7 +503,7 @@ export default function AannemerPage() {
                     onClick={() => changeDay({ projectHours: undefined, source: 'manual' })}>Verdeling wissen</Button>}
                   <p className="text-xs text-muted-foreground">De uren per project moeten samen gelijk zijn aan de factureerbare uren. GPS kan de verdeling invullen; handmatig corrigeren blijft mogelijk.</p>
                 </div>}
-                <p className="text-xs text-muted-foreground">Reistijd vóór het eerste en na het laatste project telt niet mee. Reizen tussen projecten valt binnen de werkdag. Corrigeer pauzes en privéritten.</p>
+                <p className="text-xs text-muted-foreground">Werkuren = laatste werkvertrek − vertrek eerste rit − ingevulde pauze/privétijd. De heenrit, materiaal halen en tussenritten tellen mee. Alleen de laatste rit naar hotel/thuis valt erbuiten.</p>
                 <ContractorMaterials key={selectedDate} rows={day.materials || []} projects={data.projects}
                   dayProjectIds={day.projectIds} locked={dayLocked} busy={!!busy}
                   request={request} run={run} onChange={materials => changeDay({ materials })} />

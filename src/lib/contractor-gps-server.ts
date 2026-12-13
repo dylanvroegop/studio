@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { addDays, amsterdamDayRange, contractorStateSchema, todayAmsterdam, weekDays, type ContractorState, type GpsPoint } from './contractor';
-import { applyContractorGpsObservations, calculateContractorGps, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
+import { CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
 import { geocodeContractorAddress } from './contractor-geocode';
 import { supabaseAdmin } from './supabase-admin';
 
-const fingerprint = (data: ContractorState): string => createHash('sha256').update(contractorLocationKey(data)).digest('hex');
+// Een andere rekenregel herberekent ook eerder opgeslagen automatische dagen.
+const fingerprint = (data: ContractorState): string => createHash('sha256').update(CONTRACTOR_GPS_CALCULATION_VERSION + contractorLocationKey(data)).digest('hex');
 export interface ContractorGpsSyncResult {
   updatedDays: number;
   warnings: string[];
