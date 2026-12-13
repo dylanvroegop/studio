@@ -11,6 +11,7 @@ import { DeferredAuthGuards } from '@/components/DeferredAuthGuards';
 import { QuoteWorkMeetingStatusSync } from '@/components/QuoteWorkMeetingStatusSync';
 import { KnabAutoSync } from '@/components/invoice/KnabAutoSync';
 import { GoogleCalendarAutoRefresh } from '@/components/GoogleCalendarAutoRefresh';
+import { MaterialChecklistProvider } from '@/components/checklists/MaterialChecklistProvider';
 import { PendingCostImportPrompt } from '@/components/PendingCostImportPrompt';
 
 export const metadata: Metadata = {
@@ -69,7 +70,7 @@ export default function RootLayout({
               <PendingCostImportPrompt />
               <PushRegistration />
               <GpsHealthNotice />
-              {children}
+              <MaterialChecklistProvider>{children}</MaterialChecklistProvider>
               <Toaster />
             </MeasurementUnitProvider>
           </ThemeModeProvider>

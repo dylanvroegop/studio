@@ -1,6 +1,6 @@
 import { CHECKLIST_CONFIG, type ChecklistKind } from '@/lib/checklist-config';
 import type { Firestore, Timestamp } from 'firebase/firestore';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 export type MaterialListStatus = 'draft' | 'active' | 'completed' | 'archived';
 
@@ -212,9 +212,11 @@ export async function createMaterialList(
     status?: MaterialListStatus;
     isGeneral?: boolean;
     kind?: ChecklistKind;
+    documentId?: string;
   }
 ): Promise<string> {
-  const docRef = await addDoc(collection(firestore, CHECKLIST_CONFIG[params.kind ?? 'materials'].lists), {
+  const lists = collection(firestore, CHECKLIST_CONFIG[params.kind ?? 'materials'].lists);
+  const data = {
     company_id: params.userId,
     userId: params.userId,
     is_general: params.isGeneral === true,
@@ -227,7 +229,12 @@ export async function createMaterialList(
     created_at: serverTimestamp(),
     updated_at: serverTimestamp(),
     created_by: params.userId,
-  });
+  };
+  if (params.documentId) {
+    await setDoc(doc(lists, params.documentId), data, { merge: true });
+    return params.documentId;
+  }
+  const docRef = await addDoc(lists, data);
   return docRef.id;
 }
 

@@ -13,7 +13,7 @@ import { KOSTEN_REPORT_START, reportOverlapFraction } from '@/lib/kosten-report-
 import { today, type Workspace } from './model';
 import { noFinance, round, type Account, type Finances, type Receivable } from './projection';
 
-async function accounts(uid: string): Promise<Account[]> {
+export async function accounts(uid: string): Promise<Account[]> {
   const c = await supabaseAdmin
     .from('bank_connections')
     .select('id,last_synced_at')
@@ -25,7 +25,7 @@ async function accounts(uid: string): Promise<Account[]> {
   if (!c.data.length) return [];
   const a = await supabaseAdmin
     .from('bank_accounts')
-    .select('id,iban,name,product,owner_name,currency,connection_id')
+    .select('id,iban,name,product,owner_name,currency,connection_id,cash_account_type')
     .in(
       'connection_id',
       c.data.map((x) => x.id),
@@ -59,6 +59,7 @@ async function accounts(uid: string): Promise<Account[]> {
       return {
         key: createHash('sha256').update(iban).digest('hex').slice(0, 24),
         iban,
+        savings: row.cash_account_type === 'SVGS' || /spaar|savings/i.test([row.product, row.name].join(' ')),
         name: String(row.name || 'Knab'),
         at: String(b?.reference_date || b?.created_at || ''),
         role: business ? 'zakelijk' : personal ? 'privé' : 'onbekend',
@@ -77,7 +78,7 @@ function dateOnly(value: unknown) {
   return '';
 }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-async function invoices(uid: string) {
+export async function invoices(uid: string, start = KOSTEN_REPORT_START) {
   const snap = await initFirebaseAdmin()
     .firestore.collection('invoices')
     .where('userId', '==', uid)
@@ -85,13 +86,15 @@ async function invoices(uid: string) {
     .get();
   const open: Receivable[] = [];
   let revenue: number | null = 0;
+  let dayRevenue: number | null = 0;
   for (const doc of snap.docs) {
     const d = doc.data();
     if (!['verzonden', 'gedeeltelijk_betaald', 'betaald'].includes(d.status)) continue;
     const issue = dateOnly(d.issueDate);
-    if (!issue) revenue = null;
-    if (issue >= KOSTEN_REPORT_START && issue <= today() && revenue !== null) {
+    if (!issue) { revenue = null; dayRevenue = null; }
+    if (issue >= start && issue <= today() && revenue !== null) {
       const net = num(d.totalsSnapshot?.totaalExclBtw);
+      if (issue === today() && dayRevenue !== null) dayRevenue = net === null ? null : round(dayRevenue + net);
       revenue = net === null ? null : round(revenue + net);
     }
     if (d.status === 'betaald') continue;
@@ -108,7 +111,7 @@ async function invoices(uid: string) {
         amount: balance,
       });
   }
-  return { open, revenue };
+  return { open, revenue, dayRevenue };
 }
 export async function readFinances(
   req: Request,

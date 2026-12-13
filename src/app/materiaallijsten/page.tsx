@@ -1,5 +1,5 @@
-import { ChecklistHome } from '@/components/checklists/ChecklistHome';
+import { ChecklistDetail } from '@/components/checklists/ChecklistDetail';
 
 export default function MateriaallijstenPage() {
-  return <ChecklistHome kind="materials" />;
+  return <ChecklistDetail kind="materials" general />;
 }

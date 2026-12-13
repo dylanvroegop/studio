@@ -12,6 +12,9 @@ export interface FinanceBankTransaction {
   category?: string | null;
   reconciliation_group_id?: string | null;
   raw?: unknown;
+  widget_internal?: boolean;
+  counterparty_iban?: string;
+  currency?: string;
   source_transaction_ids?: string[];
 }
 
@@ -103,6 +106,7 @@ function isPrivate(transaction: FinanceBankTransaction): boolean {
 export function isInternalOwnAccountTransfer(input: unknown): boolean {
   if (!input || typeof input !== 'object') return false;
   const transaction = input as Record<string, unknown>;
+  if (transaction.widget_internal === true) return true;
   if (Number(transaction.amount) >= 0) return false;
   const raw = transaction.raw && typeof transaction.raw === 'object'
     ? transaction.raw as Record<string, unknown>
@@ -241,7 +245,7 @@ export async function loadConnectedKnabTransactions(bankUserId: string): Promise
   for (;;) {
     const transactionsResult = await supabaseAdmin
       .from('bank_transactions')
-      .select('id,amount,booking_date,counterparty_name,description,remittance_information,category,reconciliation_group_id,raw')
+      .select('id,amount,booking_date,counterparty_name,description,remittance_information,category,reconciliation_group_id,raw,widget_internal,counterparty_iban')
       .in('bank_account_id', accountIds)
       .order('booking_date', { ascending: false })
       .order('id', { ascending: true })
@@ -262,6 +266,9 @@ export async function loadConnectedKnabTransactions(bankUserId: string): Promise
     category: typeof row.category === 'string' ? row.category : null,
     reconciliation_group_id: typeof row.reconciliation_group_id === 'string' ? row.reconciliation_group_id : null,
     raw: row.raw,
+    widget_internal: row.widget_internal === true,
+    counterparty_iban: text(row.counterparty_iban),
+    currency: text(row.currency),
   }));
 }
 
@@ -385,6 +392,9 @@ export function selectKnabTransactionHistory(params: {
     category: text(row.category) || null,
     reconciliation_group_id: text(row.reconciliation_group_id) || null,
     raw: row.raw,
+    widget_internal: row.widget_internal === true,
+    counterparty_iban: text(row.counterparty_iban),
+    currency: text(row.currency),
     source_transaction_ids: Array.from(sourceIds.get(key) || []).sort(),
   })).sort((left, right) => (right.booking_date || '').localeCompare(left.booking_date || '') || left.id.localeCompare(right.id));
   const dates = transactions.map((row) => row.booking_date).filter((date): date is string => Boolean(date)).sort();
@@ -438,7 +448,7 @@ export async function loadKnabTransactionHistory(
   const rows: Record<string, unknown>[] = [];
   for (let offset = 0; transactionAccountIds.length > 0; offset += 500) {
     const result = await supabaseAdmin.from('bank_transactions')
-      .select('id,bank_account_id,amount,currency,booking_date,counterparty_name,description,remittance_information,category,reconciliation_group_id,raw')
+      .select('id,bank_account_id,amount,currency,booking_date,counterparty_name,description,remittance_information,category,reconciliation_group_id,raw,widget_internal,counterparty_iban')
       .eq('user_id', bankUserId).in('bank_account_id', transactionAccountIds)
       .order('booking_date', { ascending: false }).order('id', { ascending: true })
       .range(offset, offset + 499);

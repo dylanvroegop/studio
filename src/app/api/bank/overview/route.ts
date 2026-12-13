@@ -211,21 +211,21 @@ export async function GET(request: Request) {
           .order('created_at', { ascending: false }),
         supabaseAdmin
           .from('bank_transactions')
-          .select('*')
+          .select('*,widget_internal')
           .in('bank_account_id', accountIds)
           .order('booking_date', { ascending: false })
           .order('created_at', { ascending: false })
           .limit(200),
         supabaseAdmin
           .from('bank_transactions')
-          .select('*')
+          .select('*,widget_internal')
           .in('bank_account_id', accountIds)
           .gte('booking_date', bounds.start)
           .lt('booking_date', bounds.nextStart)
           .order('booking_date', { ascending: false }),
         supabaseAdmin
           .from('bank_transactions')
-          .select('amount,bank_account_id,category,counterparty_name,description,remittance_information,raw')
+          .select('amount,bank_account_id,category,counterparty_name,description,remittance_information,raw,widget_internal')
           .in('bank_account_id', accountIds)
           .lt('amount', 0),
         supabaseAdmin
@@ -308,7 +308,7 @@ export async function GET(request: Request) {
     const privateWithdrawalsTotal = Array.from(accountTotals.values()).reduce((sum, totals) => sum - totals.private, 0);
 
     const summary = {
-      incomeThisMonth: summaryTransactions.filter((tx) => tx.amount >= 0).reduce((sum, tx) => sum + tx.amount, 0),
+      incomeThisMonth: summaryTransactions.filter((tx) => tx.amount >= 0 && tx.category !== 'internal').reduce((sum, tx) => sum + tx.amount, 0),
       expensesThisMonth: summaryTransactions
         .filter((tx) => tx.amount < 0 && tx.category !== 'private' && tx.category !== 'internal')
         .reduce((sum, tx) => sum + tx.amount, 0),

@@ -8,10 +8,8 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
-  query,
   serverTimestamp,
   updateDoc,
-  where,
 } from 'firebase/firestore';
 import { Archive, ArchiveRestore, Check, Loader2, Plus, Trash2 } from 'lucide-react';
 
@@ -27,6 +25,8 @@ import { CHECKLIST_CONFIG, type ChecklistKind } from '@/lib/checklist-config';
 import { ChecklistTabs } from '@/components/checklists/ChecklistTabs';
 import type { MaterialList, MaterialListItem } from '@/lib/material-lists';
 import { cn } from '@/lib/utils';
+import { useMaterialChecklist } from './MaterialChecklistProvider';
+import { useChecklistItems } from './useChecklistItems';
 
 type ListTab = 'active' | 'archived';
 
@@ -47,70 +47,95 @@ function countNamedItems(items: MaterialListItem[]): number {
   return namedItems(items).length;
 }
 
-export function ChecklistDetail({ kind }: { kind: ChecklistKind }) {
+const EMPTY_ITEMS: MaterialListItem[] = [];
+const LOAD_TIMEOUT_MS = 8000;
+
+function ChecklistLoadNotice({ error, retry }: { error?: string; retry: () => void }) {
+  const [timedOut, setTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (error) return;
+    const timeout = window.setTimeout(() => setTimedOut(true), LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [error]);
+
+  return (
+    <Card>
+      <CardContent className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground" aria-live="polite">
+        {error || timedOut ? (
+          <>
+            <p>{error || 'Het laden duurt langer dan verwacht.'}</p>
+            <Button variant="outline" onClick={retry}>Opnieuw proberen</Button>
+          </>
+        ) : (
+          <>
+            <Loader2 className="h-7 w-7 animate-spin text-emerald-400" aria-hidden="true" />
+            <p>Lijst laden…</p>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function ChecklistDetail({ kind, general = false }: { kind: ChecklistKind; general?: boolean }) {
   const config = CHECKLIST_CONFIG[kind];
-  const params = useParams<{ id: string }>();
-  const id = params.id;
+  const params = useParams<{ id?: string }>();
+  const routeId = params.id;
   const router = useRouter();
-  const { user, isUserLoading } = useUser();
+  const { user, isUserLoading, userError } = useUser();
+  const uid = user?.uid;
   const firestore = useFirestore();
-  const [list, setList] = useState<MaterialList | null>(null);
-  const [items, setItems] = useState<MaterialListItem[]>([]);
+  const material = useMaterialChecklist();
+  const usePreloadedList = kind === 'materials' && (general || (!!routeId && material?.list?.id === routeId));
+  const directId = usePreloadedList ? undefined : routeId;
+  const [attempt, setAttempt] = useState(0);
+  const [directList, setDirectList] = useState<{
+    id: string;
+    uid: string;
+    attempt: number;
+    list?: MaterialList;
+    error?: string;
+  }>();
+  const directRows = useChecklistItems(kind, directId, uid, attempt);
+  const result = directId && directList?.id === directId && directList.uid === uid &&
+    (directList.attempt === attempt || directList.list) ? directList : null;
+  const list = usePreloadedList ? material?.list : result?.list;
+  const rows = usePreloadedList ? material?.rows : directRows;
+  const items = rows?.items ?? EMPTY_ITEMS;
+  const id = list?.id;
+  const loadError = (userError ? 'Inloggen kon niet worden gecontroleerd.' : undefined) ??
+    (usePreloadedList ? material?.error : result?.error) ?? rows?.error;
   const [tab, setTab] = useState<ListTab>('active');
   const [quickAdd, setQuickAdd] = useState('');
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
 
   useEffect(() => {
-    if (!isUserLoading && !user) router.push('/login');
-  }, [isUserLoading, router, user]);
+    if (!isUserLoading && !user && !userError) router.push('/login');
+  }, [isUserLoading, router, user, userError]);
 
   useEffect(() => {
-    if (!user || !firestore || !id) return;
-    setLoading(true);
-    const unsubscribeList = onSnapshot(
-      doc(firestore, config.lists, id),
+    if (!uid || !firestore || !directId) return;
+    const request = { id: directId, uid, attempt };
+
+    return onSnapshot(
+      doc(firestore, config.lists, directId),
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!snapshot.exists()) {
-          setError(`${config.title} niet gevonden.`);
-          setList(null);
-          setLoading(false);
+          if (!snapshot.metadata.fromCache) setDirectList({ ...request, error: `${config.title} niet gevonden.` });
           return;
         }
-        const data = snapshot.data() as Record<string, unknown>;
-        if (data.userId !== user.uid) {
-          setError(`Geen toegang tot deze lijst.`);
-          setList(null);
-          setLoading(false);
-          return;
-        }
-        setList({ ...(data as unknown as MaterialList), id: snapshot.id });
-        setLoading(false);
+        const data = snapshot.data() as MaterialList;
+        setDirectList(data.userId === uid
+          ? { ...request, list: { ...data, id: snapshot.id } }
+          : { ...request, error: 'Geen toegang tot deze lijst.' });
       },
-      (err: unknown) => {
-        setError(getErrorMessage(err, `${config.title} kon niet worden geladen.`));
-        setLoading(false);
-      }
+      () => setDirectList({ ...request, error: `${config.title} kon niet worden geladen.` })
     );
-    const unsubscribeItems = onSnapshot(
-      query(collection(firestore, config.items), where('material_list_id', '==', id)),
-      (snapshot) => {
-        const rows = snapshot.docs.map((snapshotDoc) => ({
-          ...(snapshotDoc.data() as MaterialListItem),
-          id: snapshotDoc.id,
-        }));
-        rows.sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
-        setItems(rows);
-      },
-      (err: unknown) => setError(getErrorMessage(err, `${config.plural} konden niet worden geladen.`))
-    );
-    return () => {
-      unsubscribeList();
-      unsubscribeItems();
-    };
-  }, [config, firestore, id, user]);
+  }, [attempt, config, directId, firestore, uid]);
 
   const visibleItems = useMemo(
     () => namedItems(items).filter((item) => (tab === 'archived' ? item.checked : !item.checked)),
@@ -185,16 +210,21 @@ export function ChecklistDetail({ kind }: { kind: ChecklistKind }) {
     if (added) setIsAddDialogOpen(false);
   }
 
-  if (isUserLoading || loading) {
-    return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-8 w-8 animate-spin text-emerald-400" /></div>;
-  }
-
-  if (!list) {
+  if (!user || !list || !rows?.items) {
     return (
       <div className="app-shell min-h-screen bg-background">
         <AppNavigation />
         <DashboardHeader user={user} title={config.title} hideAccountOnMobile />
-        <main className="mx-auto max-w-3xl p-4"><Card><CardContent className="py-10 text-center text-sm text-muted-foreground">{error || `${config.title} niet gevonden.`}</CardContent></Card></main>
+        <main className="mx-auto w-full max-w-3xl space-y-4 px-4 py-4 md:px-6 md:py-5">
+          <ChecklistTabs kind={kind} />
+          <ChecklistLoadNotice
+            key={usePreloadedList ? material?.attempt : attempt}
+            error={loadError}
+            retry={userError
+              ? () => window.location.reload()
+              : usePreloadedList && material ? material.retry : () => setAttempt((current) => current + 1)}
+          />
+        </main>
       </div>
     );
   }

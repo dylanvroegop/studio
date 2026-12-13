@@ -9,6 +9,7 @@ export const personalTabs = [
   ['values', 'Waarden', '/personal-finance/waarden'],
   ['relationships', 'Relationships', '/vision#relationships'],
   ['mastery', 'Mastery & Purposes', '/vision#mastery'],
+  ['widgets', 'Widgets', '/personal-finance/widgets'],
 ] as const;
 
 export function PersonalTabs({ active }: { active: typeof personalTabs[number][0] }) {

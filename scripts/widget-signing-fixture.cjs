@@ -1,0 +1,10 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+require('ts-node').register({transpileOnly:true,compilerOptions:{module:'commonjs',moduleResolution:'node'}});
+const {createReleaseIdentity,signVerifiedApk}=require('../src/lib/widgets/apk-signature');
+const apk=fs.readFileSync(process.argv[2]),identity=createReleaseIdentity();
+const proof=signVerifiedApk(apk,identity);
+assert.deepEqual(signVerifiedApk(apk,identity),proof);
+assert.notEqual(signVerifiedApk(apk,createReleaseIdentity()).certificateSha256,proof.certificateSha256);
+assert.equal(Object.keys(proof).sort().join(','),'block,cd,certificateSha256,end,sha256');
+fs.writeFileSync(process.argv[3],JSON.stringify(proof));
