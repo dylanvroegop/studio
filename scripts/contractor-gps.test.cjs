@@ -49,9 +49,9 @@ test('07:17–17:56 telt 10,65 uur bij ontbrekende heenrit; alle tussentijd telt
  assert.equal(c.projectHoursTotal(s.projectHours),10.65);
  assert.equal(gps.contractorGpsHours(s,30),10.15);
  assert.equal(gps.contractorGpsHours(s,0),10.65);
- assert.equal(s.outboundStartUncertain,true);
+ assert.equal(s.outboundStartUncertain,false);
 });
-test('eerste rit telt bij eerste project; nachtelijke stilstand en laatste hotelrit tellen niet mee', () => {
+test('eerste rit, nachtelijke stilstand en laatste hotelrit tellen niet mee als arbeid', () => {
  const driving=(clock,lat)=>({...point(clock,lat),speed_kmh:30});
  const s=gps.calculateContractorGps([
   point('00:00',52.8),point('06:00',52.8),point('06:10',52.8),
@@ -59,24 +59,24 @@ test('eerste rit telt bij eerste project; nachtelijke stilstand en laatste hotel
   point('06:17'),point('06:27'),point('16:46',52.4),point('16:56',52.4),
   driving('17:00',52.6),point('17:20',52.8),point('17:30',52.8),
  ],projects,{lat:52.8,lng:5});
- assert.equal(s.start,'07:10'); assert.equal(s.firstArrival,'07:17'); assert.equal(s.end,'17:56');
- assert.equal(s.hours,10.77); assert.equal(s.projectHours[a],.28);
- assert.equal(c.projectHoursTotal(s.projectHours),10.77); assert.equal(s.outboundStartUncertain,false);
+ assert.equal(s.start,'07:17'); assert.equal(s.firstArrival,'07:17'); assert.equal(s.end,'17:56');
+ assert.equal(s.hours,10.65); assert.equal(s.projectHours[a],.17);
+ assert.equal(c.projectHoursTotal(s.projectHours),10.65); assert.equal(s.outboundStartUncertain,false);
 });
-test('tracker begint al onderweg: beschikbare heenrit telt, ontbrekend vertrek blijft expliciet onzeker', () => {
+test('tracker begint al onderweg: alleen aankomst start de arbeidsuren', () => {
  const s=gps.calculateContractorGps([
   {...point('06:01',52.7),speed_kmh:25}, {...point('06:02',52.69),speed_kmh:25},
   point('06:17'),point('06:27'),point('16:46',52.4),point('16:56',52.4),
  ],projects,null);
- assert.equal(s.start,'07:01'); assert.equal(s.hours,10.92); assert.equal(s.outboundStartUncertain,true);
- assert.ok(s.warnings.some(w=>w.includes('eerdere reistijd kan ontbreken')));
+ assert.equal(s.start,'07:17'); assert.equal(s.hours,10.65); assert.equal(s.outboundStartUncertain,false);
+ assert.ok(!s.warnings.some(w=>w.includes('eerdere reistijd kan ontbreken')));
 });
 test('losse snelheidsruis voor de eerste rit vervroegt de werkdag niet', () => {
  const s=gps.calculateContractorGps([
   {...point('00:01',52.7),speed_kmh:25}, point('00:02',52.7),
   point('06:17'),point('06:27'),
  ],projects,null);
- assert.equal(s.start,'07:17'); assert.equal(s.hours,.17); assert.equal(s.outboundStartUncertain,true);
+ assert.equal(s.start,'07:17'); assert.equal(s.hours,.17); assert.equal(s.outboundStartUncertain,false);
 });
 test('passeren, ruis en dubbele adressen leveren geen automatische werkuren op', () => {
  assert.equal(gps.calculateContractorGps([point('07:00'), point('07:05')], projects, null), null);
@@ -218,7 +218,7 @@ test('eigen klant tussendoor sluit gehele wisselperiode uit, zonder dubbeltellin
  const s=gps.calculateContractorGps(points,projects,null,{ownVisits:[visit,visit]});
  assert.equal(s.hours,.83);assert.equal(s.ownClientMinutes,30);assert.equal(c.projectHoursTotal(s.projectHours),.83);assert.equal(gps.contractorGpsHours(s,10),.67);
 });
-test('expliciet startantwoord herstelt ontbrekende eerste rit',()=>{
+test('expliciet bevestigde betaalde bespreking mag eerder beginnen dan de eerste klus',()=>{
  const s=gps.calculateContractorGps(points,projects,null,{startKind:'contractor',startTime:'07:30'});
  assert.equal(s.start,'07:30');assert.equal(s.hours,1.83);assert.equal(s.outboundStartUncertain,false);
  const own=gps.calculateContractorGps(points,projects,null,{startKind:'own',startTime:'07:30'});
@@ -298,4 +298,14 @@ test('dagbevestiging schrijft atomair, weigert verouderde revisie/GPS en factuur
  const freeDay=db.values.get(key).data.days[0];assert.equal(freeDay.gpsManual,true);assert.equal(freeDay.kmManual,true);
  db.values.get(key).invoiceWeeks={'2026-12-07':{id:'invoice'}};
  assert.equal((await api.POST(request(3))).status,409);
+});
+
+
+test('4 december: 06:55 rijden en 09:00 koffie geven pas vanaf 10:18 projecturen',()=>{
+ const p=(time,lat,speed=0)=>({...point(time,lat,'2026-12-04'),speed_kmh:speed});
+ const route=[p('05:55',52.8,30),p('05:56',52.79,30),p('08:00',52.7),p('08:45',52.7),p('09:18',52.2),p('09:28',52.2),p('10:19',52.2),p('10:29',52.2),p('11:30',52.4),p('11:40',52.4),p('14:57',52.4),p('15:07',52.4),p('15:30',52.8)];
+ const result=gps.calculateContractorGps(route,projects,null);
+ assert.equal(result.start,'10:18');assert.equal(result.end,'16:07');assert.equal(result.hours,5.82);assert.equal(c.projectHoursTotal(result.projectHours),5.82);
+ const paidMeeting=gps.calculateContractorGps(route,projects,null,{startKind:'contractor',startTime:'09:00'});
+ assert.equal(paidMeeting.start,'09:00');assert.equal(paidMeeting.hours,7.12);
 });

@@ -469,8 +469,8 @@ export default function AannemerPage() {
                   <details open={startCheck || undefined}>
                     <summary className="cursor-pointer text-muted-foreground">Begintijd / eerst eigen klant</summary>
                     <div className="mt-2 space-y-2">
-                      <p className="text-xs">Op een aannemersdag telt de eerste rit mee. Eerst eigen klant? Dan start de aannemer bij het eerste aannemersproject.</p>
-                      <Field label="Begonnen / vertrokken om"><Input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} /></Field>
+                      <p className="text-xs">Automatisch vanaf aankomst op het eerste project. De heen- en terugrit tellen niet als arbeid. Vul alleen een eerdere begintijd in als je toen al betaald werk deed, bijvoorbeeld een bespreking.</p>
+                      <Field label="Betaald werk begonnen om"><Input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} /></Field>
                       <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!startTime} onClick={()=>reviewDay('start','contractor')}>Begonnen voor aannemer</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','own')}>Eerst eigen klant</Button><Button size="sm" variant="outline" onClick={()=>{ if(day.hours || dayKm(day)) setConfirmation({text:'Vandaag vrij: de uren en kilometers van deze dag op nul zetten?',action:()=>{void reviewDay('start','off');}}); else void reviewDay('start','off'); }}>Vandaag vrij</Button></div>
                       {day.startAnsweredAt && <p className="text-xs text-muted-foreground">Opgeslagen: {day.startKind==='own'?'eerst eigen klant':day.startKind==='off'?'vrij':`begonnen om ${day.startTime}`}. Handmatig gecorrigeerde uren blijven behouden.</p>}
                     </div>
@@ -490,7 +490,8 @@ export default function AannemerPage() {
                   <div className="flex justify-between gap-2"><span>{day.source === 'gps_auto' ? 'Automatisch ingevuld' : 'Handmatig / gecontroleerd'}</span><strong>{fmt(day.hours)} uur</strong></div>
                   {gpsDay.suggestion && <>
                     <p className="text-xs text-muted-foreground">{gpsDay.suggestion.start}–{gpsDay.suggestion.end} = {duration(contractorGpsHours(gpsDay.suggestion, 0))} · {day.breakMinutes} min pauze/privé afgetrokken · verschil {fmt(day.hours - contractorGpsHours(gpsDay.suggestion, day.breakMinutes))} uur</p>
-                    {gpsDay.suggestion.firstArrival && <p className="text-xs text-muted-foreground">Eerste aannemersproject: {gpsDay.suggestion.firstArrival}. Bij een eigen klant vooraf telt de rit daarvoor niet als aannemersarbeid.</p>}
+                    {gpsDay.suggestion.firstArrival && <p className="text-xs text-muted-foreground">Eerste aankomst op project: {gpsDay.suggestion.firstArrival}. De rit hiernaartoe telt niet als arbeid.</p>}
+                    {(gpsDay.suggestion.visits || []).map((visit, index) => <p key={index} className="text-xs text-muted-foreground">Aanwezig: {data.projects.find(p => p.id === visit.projectId)?.address || projectName(visit.projectId)} · {new Intl.DateTimeFormat('nl-NL', {timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(visit.startAt))}–{new Intl.DateTimeFormat('nl-NL', {timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(visit.endAt))}</p>)}
                     <p className="text-xs text-muted-foreground">Materiaal halen en tussenritten voor de aannemer tellen mee. Eigen klanturen en wisselritten worden apart gehouden.</p>
                     {gpsDay.suggestion.projectIds.map(id => <div key={id} className="flex justify-between gap-2 text-xs"><span>{projectName(id)}</span><span>{fmt(distributeProjectHours(gpsDay.suggestion!.projectIds, gpsDay.suggestion!.projectHours, contractorGpsHours(gpsDay.suggestion!, day.breakMinutes))[id])} uur GPS</span></div>)}
                   </>}
@@ -536,7 +537,7 @@ export default function AannemerPage() {
                     onClick={() => changeDay({ projectHours: undefined, source: 'manual' })}>Verdeling wissen</Button>}
                   <p className="text-xs text-muted-foreground">De uren per project moeten samen gelijk zijn aan de factureerbare uren. GPS kan de verdeling invullen; handmatig corrigeren blijft mogelijk.</p>
                 </div>}
-                <p className="text-xs text-muted-foreground">De eerste rit en tussenritten voor de aannemer tellen mee. Eerst eigen klant: start bij het eerste aannemersproject. Eigen klanturen, wisselritten, pauze/privé en de laatste rit naar hotel/thuis tellen niet mee. Controleer de uren bij een handmatige tijdwijziging.</p>
+                <p className="text-xs text-muted-foreground">Arbeidsuren: eerste aankomst tot laatste vertrek, inclusief zakelijke tussenritten. De heenrit, terugrit, eigen klanturen, wisselritten en pauze/privé tellen niet mee. Kilometervergoeding staat hier los van.</p>
                 <ContractorMaterials key={selectedDate} rows={day.materials || []} projects={data.projects}
                   dayProjectIds={day.projectIds} locked={dayLocked} busy={!!busy}
                   request={request} run={run} onChange={materials => changeDay({ materials })} />

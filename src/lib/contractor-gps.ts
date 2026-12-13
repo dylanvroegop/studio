@@ -16,41 +16,15 @@ export interface ContractorGpsDay {
   travel?: ContractorTravel;
 }
 
-export const CONTRACTOR_GPS_CALCULATION_VERSION = 'mixed-workday-fixed-travel-v5';
-
-// Zoek de eerste aantoonbare rit vóór het eerste project. Stilstand vanaf
-// middernacht telt niet mee; een losse snelheids-/locatiesprong evenmin.
-function outboundStart(points: GpsPoint[], firstArrival: string): { start: string; uncertain: boolean } {
-  const moving = points.map((point, index) => ({ point, index })).filter(({ point }) =>
-    Date.parse(point.recorded_at) < Date.parse(firstArrival) && (point.speed_kmh ?? 0) > 7);
-  const first = moving.find((entry, index) => {
-    for (let next = index + 1; next < moving.length; next++) {
-      const gap = Date.parse(moving[next].point.recorded_at) - Date.parse(entry.point.recorded_at);
-      if (gap > 300_000) break;
-      if (gap > 0 && distanceMeters(entry.point, moving[next].point) >= 100) return true;
-    }
-    return false;
-  });
-  if (!first) return { start: firstArrival, uncertain: true };
-  const previous = points[first.index - 1];
-  const gap = previous ? Date.parse(first.point.recorded_at) - Date.parse(previous.recorded_at) : Infinity;
-  const startsAtPrevious = previous && gap <= 60_000 && (previous.speed_kmh ?? Infinity) <= 7;
-  const start = startsAtPrevious ? previous.recorded_at : first.point.recorded_at;
-  const startIndex = startsAtPrevious ? first.index - 1 : first.index;
-  const stationaryBefore = points.slice(0, startIndex).some(point => {
-    const minutes = (Date.parse(start) - Date.parse(point.recorded_at)) / 60_000;
-    return minutes >= 5 && minutes <= 20 && point.speed_kmh != null && point.speed_kmh <= 2
-      && distanceMeters(point, startsAtPrevious ? previous : first.point) <= 150;
-  });
-  return { start, uncertain: !stationaryBefore };
-}
+export const CONTRACTOR_GPS_CALCULATION_VERSION = 'project-arrival-workday-v6';
 
 export function contractorLocationKey(data: ContractorState): string {
   return JSON.stringify([data.projects.map(p => [p.id, p.address.trim(), p.coords, p.active]), data.profile.originAddress, data.profile.originCoords, data.profile.fixedTravel]);
 }
 
 // Herken bezoeken zoals bij eigen klanten, maar tel voor deze aannemer de hele
-// werkdag inclusief eerste rit, tot laatste vertrek. Alleen expliciete pauze gaat eraf.
+// werkdag vanaf het eerste project tot laatste vertrek. Heen/terug is geen arbeid.
+// Een expliciet bevestigde begintijd kan bijvoorbeeld een betaalde bespreking bevatten.
 export function calculateContractorGps(points: GpsPoint[], projects: ContractorProject[], origin: ContractorState['profile']['originCoords'], context: ContractorGpsContext = {}): GpsSuggestion | null {
   const sites: GpsSite[] = projects.filter(p => p.active && p.coords).map(p => ({
     key: p.id, address: p.address, latitude: p.coords!.lat, longitude: p.coords!.lng, quotes: [],
@@ -70,22 +44,21 @@ export function calculateContractorGps(points: GpsPoint[], projects: ContractorP
   const drafts = buildGpsSessionDrafts(workPoints, sites, []);
   if (!drafts.length) return null;
   const ownVisits = [...(context.ownVisits || []), ...buildGpsSessionDrafts(workPoints, ownSites, []).map(d => ({ name: d.site.quotes[0]?.clientName || d.site.address, startAt: d.startAt, endAt: d.endAt }))];
-  const outbound = outboundStart(clean, drafts[0].startAt);
+  const workStart = { start: drafts[0].startAt };
   const ownBefore = context.startKind === 'own' || ownVisits.some(v => Date.parse(v.startAt) < Date.parse(drafts[0].startAt));
-  if (ownBefore) { outbound.start = drafts[0].startAt; outbound.uncertain = false; }
-  else if (context.startKind === 'contractor' && context.startTime && /^\d{2}:\d{2}$/.test(context.startTime)) {
+  if (!ownBefore && context.startKind === 'contractor' && context.startTime && /^\d{2}:\d{2}$/.test(context.startTime)) {
     // Corrigeer binnen dezelfde Amsterdamse kalenderdag, met de offset van het GPS-punt.
     const arrival = new Date(drafts[0].startAt);
     const parts = new Intl.DateTimeFormat('nl-NL', {timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(arrival).split(':').map(Number);
     const [h,m] = context.startTime.split(':').map(Number);
-    if (h*60+m <= parts[0]*60+parts[1]) { outbound.start = new Date(arrival.getTime() - (parts[0]*60+parts[1]-h*60-m)*60000 - arrival.getUTCSeconds()*1000).toISOString(); outbound.uncertain = false; }
+    if (h*60+m <= parts[0]*60+parts[1]) { workStart.start = new Date(arrival.getTime() - (parts[0]*60+parts[1]-h*60-m)*60000 - arrival.getUTCSeconds()*1000).toISOString(); }
   }
   const weights: Record<string, number> = {};
   let excludedMs = 0;
   drafts.forEach((draft, index) => {
     // Alle tussentijd hoort bij het volgende project. Bij terugkeer op hetzelfde
     // project blijft materiaal halen dus volledig bij dat project horen.
-    let from = Date.parse(index ? drafts[index - 1].endAt : outbound.start);
+    let from = Date.parse(index ? drafts[index - 1].endAt : workStart.start);
     const until = Date.parse(draft.endAt);
     const arrival = Date.parse(draft.startAt);
     if (index && ownVisits.some(v => Date.parse(v.endAt) > from && Date.parse(v.startAt) < arrival)) {
@@ -101,22 +74,19 @@ export function calculateContractorGps(points: GpsPoint[], projects: ContractorP
   const projectIds = [...new Set(drafts.map(d => d.site.key))];
   const localClock = (v: string) => new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(v));
   const last = drafts[drafts.length - 1];
-  const start = localClock(outbound.start), end = localClock(last.endAt);
+  const start = localClock(workStart.start), end = localClock(last.endAt);
   const ownClientMinutes = Math.round(excludedMs/60000);
   const workMinutes = Math.max(0,Math.round(hoursFromTimes(start,end,0)*60)-ownClientMinutes);
   const hours = Math.round(workMinutes/60*100)/100;
   const route = estimateContractorGps(clean, projects, origin);
-  const warnings = ['Controleer het vertrek voor de eerste rit en het laatste vertrek van het werk.'];
+  const warnings = ['GPS toont aanwezigheid, niet of je al werkt. Controleer aankomst, laatste vertrek en pauzes.'];
   if (ownBefore) warnings.push('Eerst voor een eigen klant: aannemersuren beginnen bij aankomst op het eerste aannemersproject.');
   if (ownClientMinutes) warnings.push(`${ownClientMinutes} minuten voor eigen klanten en de bijbehorende wisselritten tellen niet mee als aannemersuren.`);
-  if (outbound.uncertain) warnings.push(outbound.start === drafts[0].startAt
-    ? 'De eerste rit is niet herkend. Starttijd staat op de eerste aankomst; vul het vertrek vanaf hotel/thuis in.'
-    : 'Het echte vertrek is niet volledig vastgelegd. Starttijd is gebaseerd op de eerste beschikbare ritpunten; eerdere reistijd kan ontbreken. Corrigeer de starttijd als je die weet.');
   if (ambiguous) warnings.push('Overlappende projectlocaties: dubbelzinnige GPS-punten zijn niet toegewezen.');
   if (route?.warnings.some(w => w.includes('ontbreken of springen'))) warnings.push('GPS-punten ontbreken of springen; kilometers kunnen te laag zijn.');
   if (route?.kmOut == null || route?.kmBack == null) warnings.push('Heen-/terugkilometers niet volledig herkend; bestaande kilometers blijven behouden.');
   if (!clean.some(p => p.recorded_at > last.endAt && distanceMeters(p, last.site) > 150)) warnings.push('Nog geen vertrek na het laatste project herkend; de eindtijd is voorlopig.');
-  return { start, end, hours, workMinutes, ownClientMinutes, ownVisits: ownVisits.map(v=>({name:v.name,start:localClock(v.startAt),end:localClock(v.endAt)})).filter((v,i,all)=>all.findIndex(w=>w.start===v.start&&w.end===v.end&&w.name===v.name)===i), visits: drafts.map(d=>({projectId:d.site.key,startAt:d.startAt,endAt:d.endAt})), firstArrival: localClock(drafts[0].startAt), outboundStartUncertain: outbound.uncertain,
+  return { start, end, hours, workMinutes, ownClientMinutes, ownVisits: ownVisits.map(v=>({name:v.name,start:localClock(v.startAt),end:localClock(v.endAt)})).filter((v,i,all)=>all.findIndex(w=>w.start===v.start&&w.end===v.end&&w.name===v.name)===i), visits: drafts.map(d=>({projectId:d.site.key,startAt:d.startAt,endAt:d.endAt})), firstArrival: localClock(drafts[0].startAt), outboundStartUncertain: false,
     projectIds, projectHours: distributeProjectHours(projectIds, weights, hours),
     kmOut: route?.kmOut ?? null, kmDay: route?.kmDay ?? 0, kmBack: route?.kmBack ?? null, warnings };
 }
