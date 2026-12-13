@@ -121,7 +121,7 @@ export function Insights({
     <div className="space-y-4">
       <Panel title="Toestemming voor AI">
         <Toggle
-          label="AI toestaan binnen Vision"
+          label="AI toestaan binnen Mastery & Purposes"
           value={c.enabled}
           onChange={(enabled) => change((v) => ({ ...v, consent: { ...v.consent, enabled } }))}
         />
