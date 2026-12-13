@@ -9,10 +9,12 @@ import { ContractorProjection } from '@/components/contractor/ContractorProjecti
 import { ContractorMaterials } from '@/components/contractor/ContractorMaterials';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { contractorGpsHours, type ContractorGpsDay } from '@/lib/contractor-gps';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
-import { addDays, amsterdamDayRange, dayKm, daysForWeek, emptyContractor, emptyDay, estimateContractorGps, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
+import { addDays, dayKm, daysForWeek, emptyContractor, emptyDay, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
 import { ChevronLeft, ChevronRight, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
@@ -41,6 +43,7 @@ export default function AannemerPage() {
   const { user, isUserLoading } = useUser();
   const router = useRouter();
   const [data, setData] = useState<ContractorState>(emptyContractor);
+  const savedData = useRef<ContractorState>(emptyContractor());
   const [rev, setRev] = useState(0);
   const [lockedWeeks, setLockedWeeks] = useState<Record<string, WeekInvoice>>({});
   const [loading, setLoading] = useState(true);
@@ -50,6 +53,11 @@ export default function AannemerPage() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState('week');
   const [selectedDate, setSelectedDate] = useState(todayAmsterdam);
+  const [gpsDays, setGpsDays] = useState<ContractorGpsDay[]>([]);
+  const [gpsStatus, setGpsStatus] = useState('');
+  const [savedVersion, setSavedVersion] = useState(0);
+  const [confirmation, setConfirmation] = useState<{ text: string; action: () => void } | null>(null);
+  const syncing = useRef(false);
   const [gps, setGps] = useState<GpsSuggestion | null>(null);
   const [taskProject, setTaskProject] = useState('');
   const [taskText, setTaskText] = useState('');
@@ -71,7 +79,10 @@ export default function AannemerPage() {
   const dayLocked = !!currentInvoice;
   const allocationIssue = projectHoursIssue(day);
   const allocatedHours = projectHoursTotal(day.projectHours || {});
-  const gpsNetHours = gps ? distributeProjectHours(gps.projectIds, gps.projectHours, hoursFromTimes(gps.start, gps.end, day.breakMinutes)) : {};
+  const gpsNetHours = gps ? distributeProjectHours(gps.projectIds, gps.projectHours, contractorGpsHours(gps, day.breakMinutes)) : {};
+  const gpsDay = gpsDays.find(d => d.date === selectedDate);
+  const liveSync = useRef({ dirty, busy, recording });
+  liveSync.current = { dirty, busy, recording };
   const activeProjects = data.projects.filter(p => p.active);
   const projectName = (id: string) => data.projects.find(p => p.id === id)?.name || data.projects.find(p => p.id === id)?.address || 'Project';
   const briefingProject = taskProject || activeProjects[0]?.id || '';
@@ -100,18 +111,46 @@ export default function AannemerPage() {
     setError('');
     request('/api/aannemer').then((r: ApiData) => {
       if (cancelled) return;
-      setData(r.data); setRev(r.rev); setLockedWeeks(r.invoiceWeeks); setDirty(false);
+      setData(r.data); savedData.current = r.data; setRev(r.rev); setLockedWeeks(r.invoiceWeeks); setDirty(false);
       setTaskProject(''); setSelectedDate(todayAmsterdam()); setGps(null);
     }).catch((e: Error) => { if (!cancelled) setError(e.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [user, request]);
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+    if (!user || loading) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      if (syncing.current || liveSync.current.dirty || liveSync.current.busy || liveSync.current.recording || document.visibilityState !== 'visible') {
+        timer = setTimeout(refresh, 5000); return;
+      }
+      syncing.current = true;
+      setBusy('GPS bijwerken');
+      let pending = false;
+      try {
+        const result = await request('/api/aannemer/gps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ week }) });
+        if (cancelled) return;
+        setData(result.data); savedData.current = result.data; setRev(result.rev); setLockedWeeks(result.invoiceWeeks);
+        setGpsDays(result.gpsDays || []);
+        pending = Boolean(result.sync?.pending);
+        const warnings = result.sync?.warnings || [];
+        setGpsStatus(warnings.length ? warnings.join(' ') : pending ? 'Eerdere dagen worden automatisch gecontroleerd.' : 'GPS automatisch bijgewerkt.');
+      } catch (e) {
+        if (!cancelled) setGpsStatus(e instanceof Error ? e.message : 'GPS bijwerken mislukt; automatisch opnieuw proberen.');
+      } finally {
+        syncing.current = false;
+        setBusy(value => value === 'GPS bijwerken' ? '' : value);
+        if (!cancelled) timer = setTimeout(refresh, pending ? 15000 : 300000);
+      }
+    };
+    const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
+    void refresh();
+    document.addEventListener('visibilitychange', visible);
+    return () => { cancelled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
+  }, [user, loading, week, savedVersion, request]);
   useEffect(() => () => {
     if (recordingTimeout.current) clearTimeout(recordingTimeout.current);
     if (recorder.current && recorder.current.state !== 'inactive') {
@@ -131,15 +170,17 @@ export default function AannemerPage() {
     if (dayLocked) return;
     change(old => {
       const existing = old.days.find(d => d.date === selectedDate) || emptyDay(selectedDate);
-      return { ...old, days: [...old.days.filter(d => d.date !== selectedDate), { ...existing, ...patch }] };
+      return { ...old, days: [...old.days.filter(d => d.date !== selectedDate), { ...existing, ...patch, ...(!patch.source && ['start', 'end', 'breakMinutes', 'hours', 'projectIds', 'projectHours', 'kmOut', 'kmDay', 'kmBack'].some(key => key in patch) ? { source: 'manual' as const, gpsManual: true } : patch.source === 'manual' ? { gpsManual: true } : {}) }] };
     });
   }
   function changeTime(patch: Partial<Pick<ContractorDay, 'start' | 'end' | 'breakMinutes'>>) {
     const next = { ...day, ...patch };
-    const hours = hoursFromTimes(next.start, next.end, next.breakMinutes);
+    const measured = gpsDay?.suggestion;
+    const hours = !('start' in patch) && !('end' in patch) && day.source !== 'manual' && measured
+      ? contractorGpsHours(measured, next.breakMinutes) : hoursFromTimes(next.start, next.end, next.breakMinutes);
     const projectHours = day.projectHours && day.projectIds.length === 1
       ? { [day.projectIds[0]]: hours }
-      : day.projectHours && day.source === 'gps' && !projectHoursIssue(day) && (day.hours > 0 || hours === 0)
+      : day.projectHours && day.source !== 'manual' && !projectHoursIssue(day) && (day.hours > 0 || hours === 0)
         ? distributeProjectHours(day.projectIds, day.projectHours, hours) : day.projectHours;
     changeDay({ ...patch, hours, projectHours });
   }
@@ -177,9 +218,10 @@ export default function AannemerPage() {
       }
     }
     const result = await request('/api/aannemer', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data, base: savedData.current }),
     });
-    setRev(result.rev); setDirty(false); setMessage('Opgeslagen.');
+    if (result.data) { setData(result.data); savedData.current = result.data; }
+    setRev(result.rev); setDirty(false); setMessage('Opgeslagen.'); setSavedVersion(v => v + 1);
     return result.rev;
   }
   async function run(label: string, action: () => Promise<void>) {
@@ -187,9 +229,12 @@ export default function AannemerPage() {
     try { await action(); } catch (e) { setError(e instanceof Error ? e.message : 'Er ging iets mis.'); }
     finally { setBusy(''); }
   }
-  async function createInvoice() {
+  function createInvoice() {
     if (currentInvoice || previewTotals.total <= 0) return;
-    if (!window.confirm('Weekfactuur aanmaken met ' + fmt(previewTotals.hours) + ' uur en ' + fmt(previewTotals.km) + ' km, ' + euro(previewTotals.materials) + ' doorberekende materialen, totaal ' + euro(previewTotals.total) + '? De week wordt vastgezet en krijgt een factuurnummer. Er wordt niets verzonden.')) return;
+    setConfirmation({ text: 'Weekfactuur aanmaken met ' + fmt(previewTotals.hours) + ' uur en ' + fmt(previewTotals.km) + ' km? De week wordt vastgezet en krijgt een factuurnummer.', action: () => { void confirmInvoice(); } });
+  }
+  async function confirmInvoice() {
+    if (currentInvoice || previewTotals.total <= 0) return;
     await run('Factuur maken', async () => {
       const savedRev = await save();
       const result = await request('/api/aannemer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -209,9 +254,11 @@ export default function AannemerPage() {
       setMessage('GPS-adres gekoppeld: ' + result.address);
     });
   }
-  async function captureLocation(projectId?: string) {
+  function captureLocation(projectId?: string) {
+    setConfirmation({ text: 'Ben je nu op het adres dat je wilt koppelen?', action: () => { void confirmLocation(projectId); } });
+  }
+  async function confirmLocation(projectId?: string) {
     if (!navigator.geolocation) { setError('GPS is niet beschikbaar op dit apparaat.'); return; }
-    if (!window.confirm('Ben je nu op het adres dat je wilt koppelen?')) return;
     await run('GPS vastleggen', async () => {
       const coords = await new Promise<ContractorCoords>((resolve, reject) => navigator.geolocation.getCurrentPosition(
         p => p.coords.accuracy <= 150 ? resolve({ lat: p.coords.latitude, lng: p.coords.longitude }) : reject(new Error('GPS is nog te onnauwkeurig. Probeer buiten opnieuw.')),
@@ -224,22 +271,25 @@ export default function AannemerPage() {
     });
   }
   async function gpsSuggestion() {
-    const candidates = activeProjects.filter(p => p.coords && (!day.projectIds.length || day.projectIds.includes(p.id)));
-    if (!candidates.length) { setError('Koppel eerst het GPS-adres bij Projecten.'); return; }
-    await run('GPS ophalen', async () => {
-      const range = amsterdamDayRange(selectedDate);
-      const positions = await request('/api/tracking/traccar?' + new URLSearchParams(range));
-      const suggestion = estimateContractorGps(positions.data || [], candidates, data.profile.originCoords);
-      if (!suggestion) throw new Error('Geen voldoende lange, herkenbare projectstop gevonden. Vul de uren handmatig in.');
-      setGps(suggestion);
+    if (dirty) { setError('Sla je wijzigingen eerst op. Daarna wordt GPS automatisch bijgewerkt.'); return; }
+    await run('GPS bijwerken', async () => {
+      const result = await request('/api/aannemer/gps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ week }) });
+      setData(result.data); savedData.current = result.data; setRev(result.rev); setLockedWeeks(result.invoiceWeeks); setGpsDays(result.gpsDays || []);
+      const observation = (result.gpsDays as ContractorGpsDay[]).find(d => d.date === selectedDate);
+      setGps(observation?.suggestion || null);
+      setGpsStatus(result.sync?.warnings?.join(' ') || 'GPS automatisch bijgewerkt.');
+      if (!observation?.suggestion) setMessage('Nog geen herkenbaar projectbezoek op deze dag.');
     });
   }
   function applyGps() {
     if (!gps || dayLocked) return;
-    if (day.source === 'manual' && day.projectHours && !window.confirm('De handmatige projecturen vervangen door het GPS-voorstel?')) return;
-    const hours = hoursFromTimes(gps.start, gps.end, day.breakMinutes);
+    setConfirmation({ text: 'De ingevoerde uren van deze dag vervangen door de GPS-meting? Controleer ook de pauze.', action: confirmGps });
+  }
+  function confirmGps() {
+    if (!gps || dayLocked) return;
+    const hours = contractorGpsHours(gps, day.breakMinutes);
     changeDay({ start: gps.start, end: gps.end, hours, projectIds: gps.projectIds, projectHours: gpsNetHours,
-      kmOut: gps.kmOut ?? day.kmOut, kmDay: gps.kmDay, kmBack: gps.kmBack ?? day.kmBack, source: 'gps' });
+      kmOut: gps.kmOut ?? day.kmOut, kmDay: gps.kmDay, kmBack: gps.kmBack ?? day.kmBack, source: 'gps', gpsManual: true });
     setGps(null); setMessage('GPS-voorstel toegepast. Controleer de uren en ritten en sla op.');
   }
   async function calculateCommute() {
@@ -349,6 +399,7 @@ export default function AannemerPage() {
       </div>
       {busy && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}
       {error && <p role="alert" className="rounded-md border border-destructive/50 p-3 text-sm text-destructive">{error}</p>}
+      {gpsStatus && <p role="status" className="text-xs text-muted-foreground">{gpsStatus}</p>}
       {message && <p role="status" className="text-sm text-emerald-500">{message}</p>}
       {loading || isUserLoading ? <p className="text-sm text-muted-foreground">Laden…</p> : !user ? null :
       <fieldset disabled={!!busy} className="min-w-0 space-y-4">
@@ -401,12 +452,22 @@ export default function AannemerPage() {
                     </label><RouteButton address={p.address} />
                   </div>)}
                 </div>
+                {gpsDay && <div className="space-y-2 rounded-md border p-3 text-sm">
+                  <p className="text-xs text-muted-foreground">Gemeten om {new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(gpsDay.checkedAt))}</p>
+                  <div className="flex justify-between gap-2"><span>GPS gemeten</span><strong>{gpsDay.suggestion ? fmt(contractorGpsHours(gpsDay.suggestion, day.breakMinutes)) + ' uur' : 'Geen bezoek herkend'}</strong></div>
+                  <div className="flex justify-between gap-2"><span>{day.source === 'gps_auto' ? 'Automatisch ingevuld' : 'Handmatig / gecontroleerd'}</span><strong>{fmt(day.hours)} uur</strong></div>
+                  {gpsDay.suggestion && <>
+                    <p className="text-xs text-muted-foreground">{gpsDay.suggestion.start}–{gpsDay.suggestion.end} · {day.breakMinutes} min pauze afgetrokken · verschil {fmt(day.hours - contractorGpsHours(gpsDay.suggestion, day.breakMinutes))} uur</p>
+                    {gpsDay.suggestion.projectIds.map(id => <div key={id} className="flex justify-between gap-2 text-xs"><span>{projectName(id)}</span><span>{fmt(distributeProjectHours(gpsDay.suggestion!.projectIds, gpsDay.suggestion!.projectHours, contractorGpsHours(gpsDay.suggestion!, day.breakMinutes))[id])} uur GPS</span></div>)}
+                  </>}
+                  {[...gpsDay.warnings, ...(gpsDay.suggestion?.warnings || [])].map((warning, index) => <p key={index} className="text-xs text-muted-foreground">{warning}</p>)}
+                </div>}
                 {gps && <div className="space-y-2 rounded-md border border-primary/50 p-3 text-sm">
                   <p className="font-medium">GPS-voorstel</p>
                   <p>{gps.start} – {gps.end} · {fmt(gps.hours)} uur vóór pauzes</p>
                   <div className="space-y-1">
                     {gps.projectIds.map(projectId => <div key={projectId} className="flex justify-between gap-2"><span>{projectName(projectId)}</span><strong>{fmt(gpsNetHours[projectId] ?? 0)} uur</strong></div>)}
-                    <p className="text-xs text-muted-foreground">Na pauze; reistijd tussen projecten telt bij het voorgaande project. Pauze is naar verhouding verdeeld.</p>
+                    <p className="text-xs text-muted-foreground">Na pauze; reistijd tussen projecten telt bij het volgende project. Pauze is naar verhouding verdeeld.</p>
                   </div>
                   <p>Heen: {gps.kmOut == null ? 'onbekend' : fmt(gps.kmOut) + ' km'} · Tussendoor: {fmt(gps.kmDay)} km · Terug: {gps.kmBack == null ? 'onbekend' : fmt(gps.kmBack) + ' km'}</p>
                   {gps.warnings.map(w => <p key={w} className="text-xs text-muted-foreground">{w}</p>)}
@@ -481,7 +542,7 @@ export default function AannemerPage() {
                 <Button variant="outline" size="sm" disabled={!p.address.trim()} onClick={() => linkAddress(p.address, p.id)}><MapPin className="mr-1 h-4 w-4" />{p.coords ? 'GPS opnieuw koppelen' : 'Koppel GPS-adres'}</Button>
                 <Button variant="ghost" size="sm" onClick={() => captureLocation(p.id)}>GPS hier vastleggen</Button>
               </div>
-              <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{p.coords ? 'GPS-locatie gekoppeld' : 'Nog geen GPS-locatie'}</span>
+              <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{p.coords ? 'GPS-locatie gekoppeld' : p.address.trim() ? 'GPS wordt na opslaan automatisch gekoppeld' : 'Vul een adres in voor automatische GPS-uren'}</span>
                 <label className="flex items-center gap-2"><input type="checkbox" checked={p.active} onChange={e => changeProject(p.id, { active: e.target.checked })} />Actief</label></div>
             </Panel>)}
           </TabsContent>
@@ -557,6 +618,11 @@ export default function AannemerPage() {
         </Tabs>
       </fieldset>}
     </main>
+    <AlertDialog open={!!confirmation} onOpenChange={open => { if (!open) setConfirmation(null); }}>
+      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Bevestigen</AlertDialogTitle><AlertDialogDescription>{confirmation?.text}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Annuleren</AlertDialogCancel><AlertDialogAction onClick={() => { const action = confirmation?.action; setConfirmation(null); action?.(); }}>Doorgaan</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     {dirty && !loading && <div className="fixed bottom-4 right-4 z-40"><Button className="shadow-lg" disabled={!!busy || recording} onClick={() => run('Opslaan', async () => { await save(); })}><Save className="mr-2 h-4 w-4" />Opslaan</Button></div>}
   </div>;
 }

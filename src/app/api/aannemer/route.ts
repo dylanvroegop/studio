@@ -1,3 +1,4 @@
+import { mergeContractorSave } from '@/lib/contractor-save';
 import { NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -23,7 +24,7 @@ async function owner(request: Request) {
   const { firestore } = initFirebaseAdmin();
   return { uid, firestore, ref: firestore.doc('users/' + uid + '/contractor/private') };
 }
-const putSchema = z.object({ rev: z.number().int().nonnegative(), data: contractorStateSchema });
+const putSchema = z.object({ rev: z.number().int().nonnegative(), data: contractorStateSchema, base: contractorStateSchema.optional() });
 const invoiceSchema = z.object({ week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), rev: z.number().int().nonnegative() });
 function readState(raw: FirebaseFirestore.DocumentData | undefined): ContractorState {
   if (!raw) return emptyContractor();
@@ -44,25 +45,32 @@ export async function PUT(request: Request) {
     const { uid, firestore, ref } = await owner(request);
     const blocked = await ensureDemoTrialActiveByUid(uid);
     if (blocked) return blocked;
-    if (Number(request.headers.get('content-length')) > 800_000) throw new ContractorError('De administratie is te groot.', 413);
+    if (Number(request.headers.get('content-length')) > 1_600_000) throw new ContractorError('De administratie is te groot.', 413);
     const parsed = putSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new ContractorError(parsed.error.issues[0]?.message || 'Controleer de invoer.');
-    const { rev, data } = parsed.data;
-    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > 750_000) throw new ContractorError('De administratie is te groot.', 413);
+    const { rev, data, base } = parsed.data;
+    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > 750_000 || (base && Buffer.byteLength(JSON.stringify(base), 'utf8') > 750_000)) throw new ContractorError('De administratie is te groot.', 413);
     const next = await firestore.runTransaction(async tx => {
       const raw = (await tx.get(ref)).data();
-      if ((raw?.rev || 0) !== rev) throw new ContractorError('Deze administratie is elders gewijzigd. Herlaad voordat je opnieuw opslaat.', 409);
       const old = readState(raw);
+      let savedData = data;
+      if ((raw?.rev || 0) !== rev) {
+        if (!base) throw new ContractorError('Deze administratie is elders gewijzigd. Herlaad voordat je opnieuw opslaat.', 409);
+        try { savedData = mergeContractorSave(base, data, old); }
+        catch (error) { throw new ContractorError(error instanceof Error ? error.message : 'Gegevens elders gewijzigd.', 409); }
+      }
+      if (Buffer.byteLength(JSON.stringify(savedData), 'utf8') > 750_000) throw new ContractorError('De administratie is te groot.', 413);
       const locked = invoiceWeeks(raw);
       for (const week of Object.keys(locked)) {
-        if (JSON.stringify(daysForWeek(old, week)) !== JSON.stringify(daysForWeek(data, week))) {
+        if (JSON.stringify(daysForWeek(old, week)) !== JSON.stringify(daysForWeek(savedData, week))) {
           throw new ContractorError('Een gefactureerde week is vastgezet. Pas een andere week aan.', 409);
         }
       }
-      tx.set(ref, { rev: rev + 1, data, invoiceWeeks: locked, updatedAt: FieldValue.serverTimestamp() });
-      return rev + 1;
+      const nextRev = (raw?.rev || 0) + 1;
+      tx.set(ref, { rev: nextRev, data: savedData, invoiceWeeks: locked, updatedAt: FieldValue.serverTimestamp() });
+      return { rev: nextRev, data: savedData };
     });
-    return reply({ rev: next });
+    return reply(next);
   } catch (error) { return fail(error); }
 }
 function stringValue(value: unknown): string { return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''; }

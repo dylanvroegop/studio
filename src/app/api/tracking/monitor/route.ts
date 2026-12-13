@@ -1,3 +1,4 @@
+import { syncContractorGps } from '@/lib/contractor-gps-server';
 import { NextResponse } from 'next/server';
 import { initFirebaseAdmin } from '@/firebase/admin';
 import { gpsHealth } from '@/lib/gps-health';
@@ -23,7 +24,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       tx.set(ref, { ...next, checkedAt: Date.now(), health: health.state });
       return next;
     });
-    if (!state.eventId) return NextResponse.json({ ok: true, health, alert: false }, { headers: pushHeaders });
+    // Dezelfde vijfminutencontrole houdt ook aannemersuren bij, onafhankelijk van de browser.
+    // Een GPS-importfout mag de bestaande storingsmelding niet blokkeren.
+    const contractorGps = await syncContractorGps(firestore, uid).catch(() => ({ error: 'Aannemersuren worden bij de volgende controle opnieuw geprobeerd.' }));
+    if (!state.eventId) return NextResponse.json({ ok: true, health, contractorGps, alert: false }, { headers: pushHeaders });
     // Dezelfde storing houdt hetzelfde eventId: retries leveren geen dubbele push op.
     const result = await deliverAppMessage(uid, {
       eventId: state.eventId,
@@ -40,6 +44,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       url: '/urenregistratie',
     }) : null;
     const reminderOk = !reminder || (reminder.failed === 0 && reminder.accepted + reminder.skipped > 0);
-    return NextResponse.json({ ...result, ok: ok && reminderOk, health, alert: true, reminder }, { status: ok && reminderOk ? 200 : 503, headers: pushHeaders });
+    return NextResponse.json({ ...result, ok: ok && reminderOk, health, contractorGps, alert: true, reminder }, { status: ok && reminderOk ? 200 : 503, headers: pushHeaders });
   } catch { return pushError('GPS-bewaking mislukt.', 503); }
 }

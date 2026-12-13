@@ -32,7 +32,8 @@ export const contractorDaySchema = z.object({
   start: clock, end: clock, breakMinutes: z.number().int().min(0).max(1440),
   hours: z.number().min(0).max(24), kmOut: z.number().min(0).max(2000),
   kmDay: z.number().min(0).max(2000), kmBack: z.number().min(0).max(2000),
-  note: text(300), source: z.enum(['manual', 'gps']),
+  note: text(300), source: z.enum(['manual', 'gps', 'gps_auto']),
+  gpsManual: z.boolean().optional(),
   projectHours: z.record(id, z.number().min(0).max(24)).optional(),
   materials: z.array(contractorMaterialSchema).max(100).optional(),
 }).refine(v => !v.start || !v.end || v.end > v.start, 'Eindtijd moet na de begintijd liggen')
