@@ -471,7 +471,7 @@ export default function AannemerPage() {
                     <div className="mt-2 space-y-2">
                       <p className="text-xs">Op een aannemersdag telt de eerste rit mee. Eerst eigen klant? Dan start de aannemer bij het eerste aannemersproject.</p>
                       <Field label="Begonnen / vertrokken om"><Input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} /></Field>
-                      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!startTime} onClick={()=>reviewDay('start','contractor')}>Begonnen voor aannemer</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','own')}>Eerst eigen klant</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','off')}>Vandaag vrij</Button></div>
+                      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!startTime} onClick={()=>reviewDay('start','contractor')}>Begonnen voor aannemer</Button><Button size="sm" variant="outline" onClick={()=>reviewDay('start','own')}>Eerst eigen klant</Button><Button size="sm" variant="outline" onClick={()=>{ if(day.hours || dayKm(day)) setConfirmation({text:'Vandaag vrij: de uren en kilometers van deze dag op nul zetten?',action:()=>{void reviewDay('start','off');}}); else void reviewDay('start','off'); }}>Vandaag vrij</Button></div>
                       {day.startAnsweredAt && <p className="text-xs text-muted-foreground">Opgeslagen: {day.startKind==='own'?'eerst eigen klant':day.startKind==='off'?'vrij':`begonnen om ${day.startTime}`}. Handmatig gecorrigeerde uren blijven behouden.</p>}
                     </div>
                   </details>

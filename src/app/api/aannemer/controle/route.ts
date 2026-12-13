@@ -33,6 +33,10 @@ export async function POST(request:Request):Promise<NextResponse>{
         day={...day,reviewedAt:new Date().toISOString(),reviewedDayKey:contractorDayReviewKey(day,data.profile),reviewedGpsKey:evidence,gpsManual:true,kmManual:true};
       } else {
         day={...day,startKind:p.kind,startTime:p.time||'',startAnsweredAt:new Date().toISOString()};
+        if(p.kind==='off') {
+          day={...day,start:'',end:'',hours:0,breakMinutes:0,projectIds:[],kmOut:0,kmDay:0,kmBack:0,gpsManual:true,kmManual:true};
+          delete day.projectHours;
+        }
         // Een startantwoord wijzigt geen eerder gecorrigeerde of bevestigde uren.
       }
       data.days=[...data.days.filter(d=>d.date!==p.date),day].sort((a,b)=>a.date.localeCompare(b.date));

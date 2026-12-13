@@ -293,6 +293,9 @@ test('dagbevestiging schrijft atomair, weigert verouderde revisie/GPS en factuur
  assert.equal((await api.POST(request())).status,200);
  const saved=db.values.get(key);assert.equal(saved.rev,2);assert.equal(saved.data.days[0].gpsManual,true);assert.equal(saved.data.days[0].kmManual,true);
  assert.equal(review.contractorDayConfirmed(saved.data.days[0],data.profile,observation),true);
- saved.invoiceWeeks={'2026-12-07':{id:'invoice'}};
- assert.equal((await api.POST(request(2))).status,409);
+ const free=await api.POST(new Request('http://localhost/api/aannemer/controle',{method:'POST',headers:{authorization:'Bearer valid','Content-Type':'application/json'},body:JSON.stringify({date:observation.date,rev:2,action:'start',kind:'off'})}));
+ assert.equal(free.status,200);assert.equal(db.values.get(key).data.days[0].hours,0);
+ const freeDay=db.values.get(key).data.days[0];assert.equal(freeDay.gpsManual,true);assert.equal(freeDay.kmManual,true);
+ db.values.get(key).invoiceWeeks={'2026-12-07':{id:'invoice'}};
+ assert.equal((await api.POST(request(3))).status,409);
 });
