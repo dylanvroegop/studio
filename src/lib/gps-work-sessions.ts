@@ -126,7 +126,7 @@ interface SiteVisit {
   minutes: number;
 }
 
-function siteVisits(points: TrackingPoint[], sites: GpsSite[]): SiteVisit[] {
+function siteVisits(points: TrackingPoint[], sites: GpsSite[], minimumMinutes = MIN_CLIENT_VISIT_MINUTES): SiteVisit[] {
   const sorted = [...points].sort((a, b) => at(a.recorded_at) - at(b.recorded_at));
   const hits = sorted
     .map((point) => ({ point, site: matchedSite(point, sites) }))
@@ -145,7 +145,7 @@ function siteVisits(points: TrackingPoint[], sites: GpsSite[]): SiteVisit[] {
   // A five-minute GPS stop is too easy to be a traffic/light or a brief
   // pass-by. The day view already treats 8+ minutes as a meaningful stop;
   // use the same threshold for billable client-location time.
-  return visits.filter((visit) => visit.minutes >= MIN_CLIENT_VISIT_MINUTES);
+  return visits.filter((visit) => visit.minutes >= minimumMinutes);
 }
 
 function overlapSupplierVisits(visits: SupplierVisit[], from: string, to: string): SupplierVisit[] {
@@ -158,8 +158,9 @@ export function buildGpsSessionDrafts(
   points: TrackingPoint[],
   sites: GpsSite[],
   supplierVisits: SupplierVisit[],
+  minimumMinutes = MIN_CLIENT_VISIT_MINUTES,
 ): GpsSessionDraft[] {
-  const visits = siteVisits(points, sites);
+  const visits = siteVisits(points, sites, minimumMinutes);
   const stableStops = detectStableStops(points);
   const drafts: GpsSessionDraft[] = [];
 

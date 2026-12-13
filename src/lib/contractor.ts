@@ -35,6 +35,7 @@ export const contractorDaySchema = z.object({
   kmDay: z.number().min(0).max(2000), kmBack: z.number().min(0).max(2000),
   note: text(300), source: z.enum(['manual', 'gps', 'gps_auto']),
   gpsManual: z.boolean().optional(),
+  confirmedShortVisits: z.array(z.object({ projectId: id, startAt: z.string().datetime(), endAt: z.string().datetime() })).max(20).optional(),
   kmManual: z.boolean().optional(),
   startKind: z.enum(['contractor', 'own', 'off']).optional(),
   startTime: clock.optional(),

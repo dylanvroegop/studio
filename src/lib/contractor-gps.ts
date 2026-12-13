@@ -1,7 +1,7 @@
 import { buildGpsSessionDrafts, distanceMeters, type GpsSite } from './gps-work-sessions';
 
 export interface OwnClientVisit { name: string; startAt: string; endAt: string }
-export interface ContractorGpsContext { ownSites?: GpsSite[]; ownVisits?: OwnClientVisit[]; startKind?: string; startTime?: string }
+export interface ContractorGpsContext { ownSites?: GpsSite[]; ownVisits?: OwnClientVisit[]; startKind?: string; startTime?: string; confirmedShortVisits?: ContractorDay['confirmedShortVisits'] }
 export interface ContractorTravel { kmOut: number; kmDay: number; kmBack: number; origin: string; complete: boolean; legs: Array<{ from: string; to: string; km: number }>; warnings: string[] }
 import { addDays, emptyDay, estimateContractorGps, distributeProjectHours, hoursFromTimes, mondayOf,
   type ContractorDay, type ContractorProject, type ContractorState, type GpsPoint, type GpsSuggestion } from './contractor';
@@ -16,7 +16,23 @@ export interface ContractorGpsDay {
   travel?: ContractorTravel;
 }
 
-export const CONTRACTOR_GPS_CALCULATION_VERSION = 'project-arrival-workday-v6';
+export const CONTRACTOR_GPS_CALCULATION_VERSION = 'short-visit-review-v7';
+
+export function contractorShortVisits(points: GpsPoint[], projects: ContractorProject[], context: ContractorGpsContext = {}) {
+  const sites: GpsSite[] = projects.filter(p => p.active && p.coords).map(p => ({key:p.id,address:p.address,latitude:p.coords!.lat,longitude:p.coords!.lng,quotes:[]}));
+  const clean = points.filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Number.isFinite(Date.parse(p.recorded_at))
+    && (p.accuracy_m == null || (p.accuracy_m >= 0 && p.accuracy_m <= 150)) && (p.speed_kmh == null || p.speed_kmh <= 7)
+    && [...sites, ...(context.ownSites || [])].filter(s => distanceMeters(p,s) <= 150).length === 1)
+    .map((p,i) => ({...p,id:String(i)}));
+  return buildGpsSessionDrafts(clean, sites, [], 2).filter(d => d.onsiteMinutes < 8
+    && new Set(clean.filter(p => p.recorded_at >= d.startAt && p.recorded_at <= d.endAt && distanceMeters(p,d.site)<=150).map(p=>p.recorded_at)).size >= 3);
+}
+
+export function contractorShortVisitWarnings(points: GpsPoint[], projects: ContractorProject[], context: ContractorGpsContext = {}): string[] {
+  const clock = (v:string) => new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(v));
+  return contractorShortVisits(points,projects,context).filter(d => !context.confirmedShortVisits?.some(v => v.projectId===d.site.key && v.startAt===d.startAt && v.endAt===d.endAt))
+    .map(d => `Controleer korte stop: ${d.site.address}, ${clock(d.startAt)}–${clock(d.endAt)} (${d.onsiteMinutes} min). Nog niet als projectbezoek opgenomen; dit kan de urenverdeling en eindtijd beïnvloeden.`);
+}
 
 export function contractorLocationKey(data: ContractorState): string {
   return JSON.stringify([data.projects.map(p => [p.id, p.address.trim(), p.coords, p.active]), data.profile.originAddress, data.profile.originCoords, data.profile.fixedTravel]);
@@ -42,6 +58,11 @@ export function calculateContractorGps(points: GpsPoint[], projects: ContractorP
     return p.speed_kmh == null || p.speed_kmh <= 7;
   }).map((p, i) => ({ ...p, id: String(i) }));
   const drafts = buildGpsSessionDrafts(workPoints, sites, []);
+  for (const short of contractorShortVisits(clean,projects,context)) {
+    if (context.confirmedShortVisits?.some(v => v.projectId===short.site.key && v.startAt===short.startAt && v.endAt===short.endAt)
+      && !drafts.some(d => d.startAt<=short.startAt && d.endAt>=short.endAt)) drafts.push(short);
+  }
+  drafts.sort((a,b)=>a.startAt.localeCompare(b.startAt));
   if (!drafts.length) return null;
   const ownVisits = [...(context.ownVisits || []), ...buildGpsSessionDrafts(workPoints, ownSites, []).map(d => ({ name: d.site.quotes[0]?.clientName || d.site.address, startAt: d.startAt, endAt: d.endAt }))];
   const workStart = { start: drafts[0].startAt };

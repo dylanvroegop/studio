@@ -38,10 +38,10 @@ export async function calculateContractorTravel(db: FirebaseFirestore.Firestore,
     await ref.set({km,checkedAt:Date.now()});return km;
   };
   const origin=data.profile.originAddress;
-  const pairs=[{from:origin,to:stops[0].address,fromLabel:'ALLSAFE Lelystad',toLabel:stops[0].label},
+  const pairs=[{from:origin,to:stops[0].address,fromLabel:'Lelystad',toLabel:stops[0].label},
     ...stops.slice(1).map((s,i)=>({from:stops[i].address,to:s.address,fromLabel:stops[i].label,toLabel:s.label})),
-    {from:stops.at(-1)!.address,to:origin,fromLabel:stops.at(-1)!.label,toLabel:'ALLSAFE Lelystad'}];
+    {from:stops.at(-1)!.address,to:origin,fromLabel:stops.at(-1)!.label,toLabel:'Lelystad'}];
   const legs=await Promise.all(pairs.map(async p=>({from:p.fromLabel,to:p.toLabel,km:await route(p.from,p.to)})));
   return{origin,kmOut:legs[0].km,kmBack:legs.at(-1)!.km,kmDay:Math.round(legs.slice(1,-1).reduce((s,l)=>s+l.km,0)*100)/100,complete:true,legs,
-    warnings:['Vergoedingskilometers via wegroutes: vaste heen/terugrit vanaf ALLSAFE, onafhankelijk van hotel. Tussenritten via herkende stops; niet-herkende omwegen kunnen ontbreken.']};
+    warnings:['Vergoedingskilometers via wegroutes: vaste heen/terugrit van/naar Lelystad. Tussenritten via herkende stops; niet-herkende omwegen kunnen ontbreken.']};
 }

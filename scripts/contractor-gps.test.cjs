@@ -309,3 +309,25 @@ test('4 december: 06:55 rijden en 09:00 koffie geven pas vanaf 10:18 projecturen
  const paidMeeting=gps.calculateContractorGps(route,projects,null,{startKind:'contractor',startTime:'09:00'});
  assert.equal(paidMeeting.start,'09:00');assert.equal(paidMeeting.hours,7.12);
 });
+
+test('korte opmeetstop blijft zichtbaar en telt pas mee na expliciete bevestiging', () => {
+ const p=[point('15:00'),point('15:06'),point('15:10'),point('16:47',52.4),point('16:49',52.4),point('16:52',52.4)];
+ const short=gps.contractorShortVisits(p,projects);
+ assert.equal(short.length,1);
+ assert.equal(short[0].onsiteMinutes,5);
+ const warnings=gps.contractorShortVisitWarnings(p,projects);
+ assert.match(warnings[0],/Straat 2 Amsterdam, 17:47–17:52/);
+ const before=gps.calculateContractorGps(p,projects,null);
+ assert.equal(before.end,'16:10'); assert.ok(!before.projectIds.includes(b));
+ const context={confirmedShortVisits:[{projectId:b,startAt:short[0].startAt,endAt:short[0].endAt}]};
+ const after=gps.calculateContractorGps(p,projects,null,context);
+ assert.equal(after.end,'17:52'); assert.equal(after.hours,1.87);
+ assert.deepEqual(after.projectHours,{[a]:.17,[b]:1.7});
+ assert.deepEqual(gps.contractorShortVisitWarnings(p,projects,context),[]);
+ assert.ok(gps.contractorShortVisitWarnings(p.slice(3),projects).length);
+ assert.equal(gps.calculateContractorGps(p.slice(3),projects,null),null);
+ assert.equal(gps.calculateContractorGps(p.slice(3),projects,null,context).hours,.08);
+ assert.deepEqual(gps.contractorShortVisits([point('16:47',52.4),point('16:52',52.4)],projects),[]);
+ assert.deepEqual(gps.contractorShortVisits(p.map(x=>({...x,speed_kmh:40})),projects),[]);
+ assert.deepEqual(gps.contractorShortVisits(p.map(x=>({...x,accuracy_m:999})),projects),[]);
+});

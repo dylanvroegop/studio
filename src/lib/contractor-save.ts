@@ -1,7 +1,7 @@
 import { contractorStateSchema, type ContractorState } from './contractor';
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'source', 'gpsManual', 'projectHours'];
+const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'source', 'gpsManual', 'projectHours', 'confirmedShortVisits'];
 const kmKeys = ['kmOut', 'kmDay', 'kmBack', 'kmManual'];
 const time = (day: Record<string, unknown> | undefined): Record<string, unknown> => Object.fromEntries(timeKeys.map(k => [k, day?.[k]]));
 

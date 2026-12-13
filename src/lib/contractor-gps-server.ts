@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { addDays, amsterdamDayRange, contractorStateSchema, todayAmsterdam, weekDays, type ContractorState, type GpsPoint } from './contractor';
-import { CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
+import { CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorShortVisitWarnings, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
 import { geocodeContractorAddress } from './contractor-geocode';
 import { loadContractorOwnContext } from './contractor-context-server';
 import { calculateContractorTravel } from './contractor-travel-server';
 import { supabaseAdmin } from './supabase-admin';
 
 // Een andere rekenregel herberekent ook eerder opgeslagen automatische dagen.
-const fingerprint = (data: ContractorState, ownSignature: string): string => createHash('sha256').update(CONTRACTOR_GPS_CALCULATION_VERSION + contractorLocationKey(data) + ownSignature + JSON.stringify(data.days.filter(d => d.startKind).map(d => [d.date,d.startKind,d.startTime]))).digest('hex');
+const fingerprint = (data: ContractorState, ownSignature: string): string => createHash('sha256').update(CONTRACTOR_GPS_CALCULATION_VERSION + contractorLocationKey(data) + ownSignature + JSON.stringify(data.days.filter(d => d.startKind || d.confirmedShortVisits?.length).map(d => [d.date,d.startKind,d.startTime,d.confirmedShortVisits]))).digest('hex');
 export interface ContractorGpsSyncResult {
   updatedDays: number;
   warnings: string[];
@@ -124,7 +124,7 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
             const points = await loadDay(device.id, date);
             const day = data.days.find(d => d.date === date);
             const suggestion = calculateContractorGps(points, data.projects, data.profile.originCoords, {
-              ownSites: own.sites, ownVisits: own.visits[date], startKind: day?.startKind, startTime: day?.startTime,
+              ownSites: own.sites, ownVisits: own.visits[date], startKind: day?.startKind, startTime: day?.startTime, confirmedShortVisits: day?.confirmedShortVisits,
             });
             let travel;
             const routeWarnings: string[] = [];
@@ -133,7 +133,7 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
             // Vaste vergoeding mag nooit terugvallen op de feitelijke hotelrit.
             if (data.profile.fixedTravel && !travel) travel = { origin:data.profile.originAddress,kmOut:0,kmDay:0,kmBack:0,complete:false,legs:[],warnings:[] };
             observations.push({ date, checkedAt: new Date().toISOString(), fingerprint: key, pointCount: points.length,
-              suggestion, ...(travel ? {travel} : {}), warnings: [...warnings, ...routeWarnings,
+              suggestion, ...(travel ? {travel} : {}), warnings: [...warnings, ...routeWarnings, ...contractorShortVisitWarnings(points, data.projects, {ownSites:own.sites,confirmedShortVisits:day?.confirmedShortVisits}),
                 ...(!points.length ? ['Geen GPS-punten ontvangen voor deze dag.'] : [])] });
             completed.add(date);
           } catch { warnings.push(`${date}: GPS ophalen mislukt; bestaande uren blijven behouden.`); }
@@ -154,7 +154,7 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
         return { updatedDays: 0, warnings: ['Projectadres gewijzigd; GPS wordt opnieuw gecontroleerd.'], pending: true };
       }
       // Een startantwoord tijdens het ophalen wordt bij de volgende beurt verwerkt.
-      if (JSON.stringify(current.days.map(d=>[d.date,d.startKind,d.startTime])) !== JSON.stringify(initial.days.map(d=>[d.date,d.startKind,d.startTime]))) {
+      if (JSON.stringify(current.days.map(d=>[d.date,d.startKind,d.startTime,d.confirmedShortVisits])) !== JSON.stringify(initial.days.map(d=>[d.date,d.startKind,d.startTime,d.confirmedShortVisits]))) {
         tx.set(metaRef, {leaseUntil:0}, {merge:true});
         return {updatedDays:0,warnings:['Startantwoord opgeslagen; opnieuw berekenen.'],pending:true};
       }
