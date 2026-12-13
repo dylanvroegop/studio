@@ -113,6 +113,7 @@ export type ContractorInvoice = {
   week: string; end: string; profile: ContractorProfile; issuer: ContractorIssuer;
   days: ContractorDay[]; hours: number; km: number; labor: number; travel: number; materials?: number;
   materialProjectNames?: Record<string, string>;
+  projectDetails?: Record<string, { name: string; address: string }>;
   subtotal: number; vat: number; total: number; issueDate: string; dueDate: string;
 };
 

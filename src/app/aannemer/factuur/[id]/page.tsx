@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { InvoiceStatusBadge } from '@/components/invoice/InvoiceStatusBadge';
 import { Download, ArrowLeft } from 'lucide-react';
-import { materialLineTotal, type ContractorInvoice } from '@/lib/contractor';
+import { dayKm, materialLineTotal, type ContractorInvoice } from '@/lib/contractor';
+import { contractorLocationHours } from '@/lib/contractor-location-hours';
 import type { Invoice } from '@/lib/types';
 
 type Row = { id: string; invoiceNumberLabel: string; status: Invoice['status']; contractorInvoice: ContractorInvoice; paymentSummary?: { openAmount?: number; paidAmount?: number } };
@@ -91,6 +92,36 @@ function exportPDF(row: Row) {
   pdf.text('IBAN: ' + i.issuer.iban, x, y); y += 6;
   const paymentText = pdf.splitTextToSize('Vermeld bij betaling factuurnummer ' + row.invoiceNumberLabel + '.', 170) as string[];
   pdf.text(paymentText, x, y);
+  pdf.addPage(); y = 24;
+  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(15);
+  pdf.text('Uren per locatie', x, y); y += 8;
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
+  pdf.text('Factuur ' + row.invoiceNumberLabel, x, y); y += 12;
+  for (const day of i.days) {
+    ensure(24);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(date(day.date) + ' | ' + day.start + ' - ' + day.end, x, y);
+    pdf.text(fmt(day.hours) + ' uur | ' + fmt(dayKm(day)) + ' km', right, y, { align: 'right' }); y += 7;
+    pdf.setFont('helvetica', 'normal');
+    for (const location of contractorLocationHours(day, i.projectDetails)) {
+      const lines = pdf.splitTextToSize(location.address + ' (' + location.name + ')', 130) as string[];
+      const height = lines.length * 5 + 3;
+      ensure(height);
+      pdf.text(lines, x, y);
+      pdf.text(location.hours === null ? 'Niet verdeeld' : fmt(location.hours) + ' uur', right, y, { align: 'right' });
+      y += height;
+    }
+    y += 5;
+  }
+  ensure(35);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('Totaal: ' + fmt(i.hours) + ' uur | ' + fmt(i.km) + ' km', x, y); y += 10;
+  pdf.setFont('helvetica', 'normal');
+  for (const text of ['Uren per locatie zijn inclusief toegerekende zakelijke tussenritten.',
+    'Kilometervergoeding: heen- en terugrit van/naar ' + i.issuer.city + ', plus tussenritten. Tarief: ' + euro(i.profile.kmRate) + ' per km.']) {
+    const lines = pdf.splitTextToSize(text, 170) as string[];
+    ensure(lines.length * 5 + 4); pdf.text(lines, x, y); y += lines.length * 5 + 4;
+  }
   pdf.save('Factuur-' + row.invoiceNumberLabel.replace(/[^a-zA-Z0-9_-]/g, '-') + '.pdf');
 }
 
@@ -155,8 +186,18 @@ export default function AannemerFactuurPage({ params }: { params: { id: string }
         </div>
         <div className="rounded-md border p-3 text-sm">
           <p>Factuurdatum: {date(i.issueDate)}</p><p>Vervaldatum: {date(i.dueDate)}</p>
-          <p className="mt-2 text-muted-foreground">De projectadressen, privéritten en notities staan niet op de PDF.</p>
         </div>
+        <section className="space-y-3 text-sm" aria-label="Uren per locatie">
+          <h2 className="font-semibold">Uren per locatie</h2>
+          {i.days.map(day => <div key={day.date} className="rounded-md border p-3">
+            <div className="mb-2 flex flex-wrap justify-between gap-2 font-medium"><span>{date(day.date)} · {day.start}–{day.end}</span><span>{fmt(day.hours)} uur · {fmt(dayKm(day))} km</span></div>
+            {contractorLocationHours(day, i.projectDetails).map(location => <div key={location.projectId} className="flex justify-between gap-3 border-t py-2">
+              <span className="min-w-0 break-words">{location.address}<span className="block text-xs text-muted-foreground">{location.name}</span></span>
+              <span className="shrink-0 tabular-nums">{location.hours === null ? 'Niet verdeeld' : fmt(location.hours) + ' uur'}</span>
+            </div>)}
+          </div>)}
+          <p className="text-xs text-muted-foreground">Inclusief toegerekende zakelijke tussenritten.</p>
+        </section>
         <Button className="w-full" onClick={() => { try { exportPDF(row); } catch { setError('PDF genereren mislukt.'); } }}><Download className="mr-2 h-4 w-4" />Download PDF</Button>
         {row.status === 'concept' && <Button className="w-full" variant="outline" disabled={busy} onClick={markSent}>Markeer als verzonden</Button>}
         <Button variant="ghost" className="w-full" asChild><Link href="/facturen">Naar alle facturen</Link></Button>

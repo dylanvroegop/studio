@@ -136,10 +136,12 @@ export async function POST(request: Request) {
       // Do not store origin/project coordinates in the invoice; they are private administrative data.
       const invoiceProfile = { ...profile, originAddress: '', originCoords: null };
       const materialProjectIds = new Set(days.flatMap(day => (day.materials || []).map(row => row.projectId)));
-      // Snapshot only the project name, never the project address or GPS data.
       const materialProjectNames = Object.fromEntries(data.projects.filter(p => materialProjectIds.has(p.id) && p.name.trim()).map(p => [p.id, p.name]));
+      const workProjectIds = new Set(days.flatMap(day => day.projectIds));
+      const projectDetails = Object.fromEntries(data.projects.filter(p => workProjectIds.has(p.id))
+        .map(p => [p.id, { name: p.name, address: p.address }]));
       const invoiceData: ContractorInvoice = { week, end: addDays(week, 6), profile: invoiceProfile, issuer,
-        days: days.map(day => ({ ...day, note: '' })), materialProjectNames, ...totals, issueDate, dueDate };
+        days: days.map(day => ({ ...day, note: '' })), materialProjectNames, projectDetails, ...totals, issueDate, dueDate };
       const timestamp = FieldValue.serverTimestamp();
       tx.set(invRef, {
         userId: uid, quoteId: '', status: 'concept', invoiceType: 'eind',

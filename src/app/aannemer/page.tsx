@@ -520,10 +520,10 @@ export default function AannemerPage() {
                     <span className="text-xs text-muted-foreground">{day.projectIds.length === 1 ? fmt(day.hours) : fmt(allocatedHours)} / {fmt(day.hours)} uur</span>
                   </div>
                   {day.projectIds.map(projectId => <label key={projectId} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="min-w-0 break-words">{projectName(projectId)}</span>
+                    <span className="min-w-0 break-words">{data.projects.find(p => p.id === projectId)?.address || projectName(projectId)}<span className="block text-xs text-muted-foreground">{projectName(projectId)}</span></span>
                     <div className="flex shrink-0 items-center gap-1">
                       <Input type="number" inputMode="decimal" min={0} max={24} step="0.01" className="w-24 text-right tabular-nums"
-                        aria-label={'Uren ' + projectName(projectId)}
+                        aria-label={'Uren ' + (data.projects.find(p => p.id === projectId)?.address || projectName(projectId))}
                         placeholder="–" value={day.projectIds.length === 1 ? day.hours : day.projectHours?.[projectId] ?? ''}
                         onChange={e => changeProjectHours(projectId, e.target.value)} />
                       <span className="text-muted-foreground">u</span>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { contractorLocationHours } from '../lib/contractor-location-hours';
 import './run-contractor-projection-tests';
 import { addDays, amsterdamDayRange, emptyDay, emptyContractor, estimateContractorGps, hoursFromTimes, mondayOf, weekTotals, distributeProjectHours, projectHoursTotal, projectHoursIssue, contractorDaySchema, contractorStateSchema, materialLineTotal } from '../lib/contractor';
 
@@ -45,6 +46,12 @@ const a = '10000000-0000-4000-8000-000000000001', b = '10000000-0000-4000-8000-0
 const legacy = { ...emptyDay('2026-12-07'), projectIds: [a, b], hours: 10 };
 assert.equal(contractorDaySchema.safeParse(legacy).success, true);
 const split = { ...legacy, projectHours: { [a]: 7.5, [b]: 2.5 } };
+const locationDetails = { [a]: {name: 'Verbouwing', address: 'Adres A'}, [b]: {name: 'Verbouwing', address: 'Adres B'} };
+assert.deepEqual(contractorLocationHours(split, locationDetails).map(r => [r.address, r.hours]), [['Adres A', 7.5], ['Adres B', 2.5]]);
+assert.deepEqual(contractorLocationHours(legacy, locationDetails).map(r => r.hours), [null, null]);
+assert.deepEqual(contractorLocationHours({...split, hours: 9}, locationDetails).map(r => r.hours), [null, null]);
+assert.equal(contractorLocationHours({...legacy, projectIds: [a]}, undefined)[0].hours, 10);
+assert.equal(contractorLocationHours({...legacy, projectIds: [a]}, undefined)[0].address, 'Adres niet vastgelegd');
 assert.equal(contractorDaySchema.safeParse(split).success, true);
 assert.equal(projectHoursIssue(split), null);
 assert.equal(weekTotals([legacy], emptyContractor().profile).labor, weekTotals([split], emptyContractor().profile).labor);
