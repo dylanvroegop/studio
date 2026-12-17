@@ -7,8 +7,6 @@ import { ensureDemoTrialActiveByUid } from '@/lib/demo-trial-server';
 import { emptyContractor, mondayOf, todayAmsterdam } from '@/lib/contractor';
 import { readContractorGpsWeek, syncContractorGps } from '@/lib/contractor-gps-server';
 
-// Gebruik dezelfde Europese netwerkroute voor de GPS-controle en urenimport.
-export const preferredRegion = 'fra1';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;

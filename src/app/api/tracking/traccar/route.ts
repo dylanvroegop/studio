@@ -4,8 +4,6 @@ import { initFirebaseAdmin } from '@/firebase/admin';
 import { ensureDemoTrialActiveByUid } from '@/lib/demo-trial-server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
-// Gebruik dezelfde Europese netwerkroute voor de GPS-controle en urenimport.
-export const preferredRegion = 'fra1';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 

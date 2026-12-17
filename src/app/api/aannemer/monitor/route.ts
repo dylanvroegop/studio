@@ -6,8 +6,6 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 import { syncContractorGps } from '@/lib/contractor-gps-server';
 import { sendContractorDayCheck } from '@/lib/contractor-notifications-server';
 
-// Gebruik dezelfde Europese netwerkroute voor de GPS-controle en urenimport.
-export const preferredRegion = 'fra1';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=120;
