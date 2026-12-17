@@ -2,7 +2,19 @@ import { createHash } from 'node:crypto';
 import { resolveQuoteProjectAddress } from './maps';
 import { gpsClientNameFromInfo, isExcludedGpsClientName } from './gps-excluded-clients';
 import { geocodeContractorAddress } from './contractor-geocode';
-import { amsterdamDayRange } from './contractor';
+// time_entries bewaart lokale tijden als HH:mm of HH:mm:ss.
+// De UTC-offset om middernacht kan afwijken van die tijdens het bezoek.
+const localClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Amsterdam', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+export function amsterdamVisitTime(date: string, clock: string): string {
+  const full = clock.length === 5 ? clock + ':00' : clock;
+  for (const offset of ['+02:00', '+01:00']) {
+    const instant = new Date(date + 'T' + full + offset);
+    if (Number.isFinite(instant.getTime()) && localClock.format(instant) === full) return instant.toISOString();
+  }
+  throw new Error('Controleer de lokale tijd van het klantbezoek.');
+}
 import type { GpsSite } from './gps-work-sessions';
 import type { OwnClientVisit } from './contractor-gps';
 import { supabaseAdmin } from './supabase-admin';
@@ -41,11 +53,10 @@ export async function loadContractorOwnContext(db: FirebaseFirestore.Firestore, 
         let startAt=row.start_at || '',endAt=row.end_at || '';
         if(table==='time_entries'){
           if(!row.quote_id||!(Number(row.worked_hours)>0)||!/^\d{2}:\d{2}(?::\d{2})?$/.test(row.start_time || '')||!/^\d{2}:\d{2}(?::\d{2})?$/.test(row.end_time || ''))continue;
-          const midnight=Date.parse(amsterdamDayRange(date).from);
-          const at=(s:string)=>new Date(midnight+(Number(s.slice(0,2))*60+Number(s.slice(3)))*60000).toISOString();
-          startAt=at(row.start_time!);endAt=at(row.end_time!);
+          startAt=amsterdamVisitTime(date,row.start_time!);
+          endAt=amsterdamVisitTime(date,row.end_time!);
         }
-        if(!Number.isFinite(Date.parse(startAt))||Date.parse(endAt)<=Date.parse(startAt))continue;
+        if(!Number.isFinite(Date.parse(startAt))||!Number.isFinite(Date.parse(endAt))||Date.parse(endAt)<=Date.parse(startAt))continue;
         (visits[date] ||= []).push({name,startAt:new Date(startAt).toISOString(),endAt:new Date(endAt).toISOString()});
       }
       if(rows.length<500)break;

@@ -1,3 +1,4 @@
+import { GpsSyncError } from '@/lib/traccar-client-server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { initFirebaseAdmin } from '@/firebase/admin';
@@ -31,7 +32,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     const raw = snapshot.data();
     return NextResponse.json({ rev: raw?.rev || 0, data: raw?.data || emptyContractor(), invoiceWeeks: raw?.invoiceWeeks || {}, gpsDays, sync }, { headers: noStoreHeaders() });
   } catch (error) {
-    console.error('[aannemer/gps]', error instanceof Error ? error.message : 'GPS-fout');
+    console.error('[aannemer/gps]', error instanceof GpsSyncError ? error.reason : 'sync_failed');
+    if (error instanceof GpsSyncError) {
+      return NextResponse.json({error: error.message + ' Eerdere uren behouden.'}, {status:502, headers:noStoreHeaders()});
+    }
     return NextResponse.json({ error: 'GPS bijwerken mislukt. Je ingevoerde uren zijn behouden; de app probeert het opnieuw.' }, { status: 502, headers: noStoreHeaders() });
   }
 }

@@ -465,7 +465,11 @@ export default function AannemerPage() {
                   <p>{day.start || '–'}–{day.end || '–'} · {duration(day.hours)} · {fmt(dayKm(day))} km · {euro(dayKm(day)*data.profile.kmRate)} kilometervergoeding</p>
                   {(gpsDay?.suggestion?.ownVisits || []).map((v,i)=><p key={i} className="text-xs text-muted-foreground">Eigen klant: {v.name} · {v.start}–{v.end}</p>)}
                   {day.reviewedAt && !contractorDayConfirmed(day,data.profile,gpsDay) && <p className="text-xs">Gegevens of GPS-voorstel gewijzigd. Je bevestigde uren en kilometers zijn behouden. Controleer het verschil hieronder.</p>}
-                  <Button disabled={selectedDate>today || !!allocationIssue || contractorDayConfirmed(day,data.profile,gpsDay)} onClick={()=>reviewDay('confirm')}>Klopt, dag bevestigen</Button>
+                  <Button disabled={selectedDate>today || !!allocationIssue || contractorDayConfirmed(day,data.profile,gpsDay)} onClick={() => {
+                    if (!day.hours && day.startKind !== 'off') {
+                      setConfirmation({text:'Nul uur bevestigen? Nieuwe GPS-metingen vullen deze dag daarna niet meer automatisch aan.',action:()=>{void reviewDay('confirm');}});
+                    } else void reviewDay('confirm');
+                  }}>Klopt, dag bevestigen</Button>
                   <details open={startCheck || undefined}>
                     <summary className="cursor-pointer text-muted-foreground">Begintijd / eerst eigen klant</summary>
                     <div className="mt-2 space-y-2">
@@ -495,6 +499,19 @@ export default function AannemerPage() {
                     <p className="text-xs text-muted-foreground">Materiaal halen en tussenritten voor de aannemer tellen mee. Eigen klanturen en wisselritten worden apart gehouden.</p>
                     {gpsDay.suggestion.projectIds.map(id => <div key={id} className="flex justify-between gap-2 text-xs"><span>{projectName(id)}</span><span>{fmt(distributeProjectHours(gpsDay.suggestion!.projectIds, gpsDay.suggestion!.projectHours, contractorGpsHours(gpsDay.suggestion!, day.breakMinutes))[id])} uur GPS</span></div>)}
                   </>}
+                  {(gpsDay.shortVisits || []).map(visit => {
+                    const key = (v: typeof visit) => [v.projectId,v.startAt,v.endAt].join('/');
+                    const confirmed = day.confirmedShortVisits || [];
+                    const checked = confirmed.some(v => key(v) === key(visit));
+                    const clock = (at: string) => new Intl.DateTimeFormat('nl-NL', {timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit'}).format(new Date(at));
+                    return <label key={key(visit)} className="flex items-center gap-2 break-words py-2">
+                      <input type="checkbox" className="h-5 w-5 shrink-0" checked={checked}
+                        disabled={dayLocked || (!checked && confirmed.length >= 20)}
+                        onChange={() => changeDay({ confirmedShortVisits: checked
+                          ? confirmed.filter(v => key(v) !== key(visit)) : [...confirmed, visit] })} />
+                      <span className="min-w-0">Meetellen in GPS-voorstel na opslaan · {projectName(visit.projectId)} · {clock(visit.startAt)}–{clock(visit.endAt)}</span>
+                    </label>;
+                  })}
                   {[...gpsDay.warnings, ...(gpsDay.suggestion?.warnings || []).filter(w=>!data.profile.fixedTravel || !w.toLowerCase().includes('kilometer')), ...(gpsDay.travel?.warnings || [])].map((warning, index) => <p key={index} className="text-xs text-muted-foreground">{warning}</p>)}
                 </div>}
                 {gps && <div className="space-y-2 rounded-md border border-primary/50 p-3 text-sm">

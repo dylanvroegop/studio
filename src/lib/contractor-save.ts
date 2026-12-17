@@ -1,7 +1,7 @@
 import { contractorStateSchema, type ContractorState } from './contractor';
 
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'source', 'gpsManual', 'projectHours', 'confirmedShortVisits'];
+const timeKeys = ['projectIds', 'start', 'end', 'breakMinutes', 'hours', 'source', 'gpsManual', 'projectHours'];
 const kmKeys = ['kmOut', 'kmDay', 'kmBack', 'kmManual'];
 const time = (day: Record<string, unknown> | undefined): Record<string, unknown> => Object.fromEntries(timeKeys.map(k => [k, day?.[k]]));
 
@@ -20,7 +20,7 @@ export function mergeContractorSave(base: ContractorState, edited: ContractorSta
       if (theirs.address !== before.address && theirs.address !== ours.address) throw new Error('Projectadres is ook elders handmatig gewijzigd.');
       return { ...merge(before, ours, { ...theirs, address: before.address, coords: before.coords }, 'project'), coords: ours.coords };
     }
-    if (ours && theirs && field.startsWith('days:') && theirs.source === 'gps_auto') {
+    if (ours && theirs && field.startsWith('days:') && theirs.source === 'gps_auto' && !theirs.gpsManual) {
       const result = { ...theirs };
       if (!equal(time(ours), time(before))) {
         for (const key of timeKeys) { if (ours[key] === undefined) delete result[key]; else result[key] = ours[key]; }
@@ -30,7 +30,7 @@ export function mergeContractorSave(base: ContractorState, edited: ContractorSta
         for (const key of kmKeys) { if (ours[key]===undefined) delete result[key]; else result[key]=ours[key]; }
         result.kmManual=true;
       }
-      for (const key of ['note', 'materials', 'startKind','startTime','startAnsweredAt','reviewedAt','reviewedDayKey','reviewedGpsKey']) {
+      for (const key of ['note', 'materials', 'confirmedShortVisits', 'startKind','startTime','startAnsweredAt','reviewedAt','reviewedDayKey','reviewedGpsKey']) {
         const value = merge(before?.[key], ours[key], theirs[key], key);
         if (value === undefined) delete result[key]; else result[key] = value;
       }

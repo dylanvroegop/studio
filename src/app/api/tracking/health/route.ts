@@ -1,3 +1,4 @@
+import { GpsSyncError } from '@/lib/traccar-client-server';
 import { NextResponse } from 'next/server';
 import { initFirebaseAdmin } from '@/firebase/admin';
 import { gpsHealth } from '@/lib/gps-health';
@@ -11,7 +12,7 @@ export async function GET(request: Request) {
   if (!process.env.CALVORA_USER_ID || uid !== process.env.CALVORA_USER_ID.trim()) return NextResponse.json({ enabled: false });
   try {
     return NextResponse.json({ enabled: true, ...await readGpsHealth() });
-  } catch {
-    return NextResponse.json({ enabled: true, ...gpsHealth(null) });
+  } catch (error) {
+    return NextResponse.json({ enabled: true, ...gpsHealth(null), message: error instanceof GpsSyncError ? error.message : undefined });
   }
 }

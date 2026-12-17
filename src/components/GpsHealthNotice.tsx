@@ -7,7 +7,7 @@ import type { GpsHealth } from '@/lib/gps-health';
 
 export function GpsHealthNotice() {
   const { user } = useUser();
-  const [health, setHealth] = useState<(GpsHealth & { enabled?: boolean }) | null>(null);
+  const [health, setHealth] = useState<(GpsHealth & { enabled?: boolean; message?: string }) | null>(null);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     setHealth(null);
@@ -51,7 +51,7 @@ export function GpsHealthNotice() {
       <X className="h-4 w-4" aria-hidden="true" />
     </button>
     <strong>{health.state === 'stale' ? `GPS: ${health.minutesWithoutFix} minuten geen nieuwe locatie` : 'GPS-controle niet beschikbaar'}</strong>
-    <p className="mt-1 text-muted-foreground">Controleer de tracker en verbinding. Aankopen zonder complete GPS-route blijven ongekoppeld.</p>
+    <p className="mt-1 text-muted-foreground">{health.message || 'Controleer de tracker en verbinding.'} Aankopen zonder complete GPS-route blijven ongekoppeld.</p>
     <Link href="/debug/tracking" className="mt-2 inline-block underline">GPS bekijken</Link>
   </div>;
 }

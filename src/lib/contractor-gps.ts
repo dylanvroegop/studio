@@ -14,9 +14,10 @@ export interface ContractorGpsDay {
   suggestion: GpsSuggestion | null;
   warnings: string[];
   travel?: ContractorTravel;
+  shortVisits?: ContractorDay['confirmedShortVisits'];
 }
 
-export const CONTRACTOR_GPS_CALCULATION_VERSION = 'short-visit-review-v7';
+export const CONTRACTOR_GPS_CALCULATION_VERSION = 'fix-time-and-short-visits-v8';
 
 export function contractorShortVisits(points: GpsPoint[], projects: ContractorProject[], context: ContractorGpsContext = {}) {
   const sites: GpsSite[] = projects.filter(p => p.active && p.coords).map(p => ({key:p.id,address:p.address,latitude:p.coords!.lat,longitude:p.coords!.lng,quotes:[]}));
@@ -101,6 +102,10 @@ export function calculateContractorGps(points: GpsPoint[], projects: ContractorP
   const hours = Math.round(workMinutes/60*100)/100;
   const route = estimateContractorGps(clean, projects, origin);
   const warnings = ['GPS toont aanwezigheid, niet of je al werkt. Controleer aankomst, laatste vertrek en pauzes.'];
+  if (clean.some((p,i) => i > 0 && p.recorded_at <= last.endAt && clean[i-1].recorded_at >= drafts[0].startAt
+    && Date.parse(p.recorded_at) - Date.parse(clean[i-1].recorded_at) > 20 * 60000)) {
+    warnings.push('Meer dan 20 minuten zonder GPS binnen de werkdag. Controleer tussentijd, ritten en pauzes.');
+  }
   if (ownBefore) warnings.push('Eerst voor een eigen klant: aannemersuren beginnen bij aankomst op het eerste aannemersproject.');
   if (ownClientMinutes) warnings.push(`${ownClientMinutes} minuten voor eigen klanten en de bijbehorende wisselritten tellen niet mee als aannemersuren.`);
   if (ambiguous) warnings.push('Overlappende projectlocaties: dubbelzinnige GPS-punten zijn niet toegewezen.');
@@ -117,7 +122,7 @@ export function contractorGpsHours(suggestion: GpsSuggestion, breakMinutes: numb
 }
 
 export function hasManualContractorHours(day: ContractorDay): boolean {
-  return day.gpsManual === true || (day.source !== 'gps_auto' && Boolean(day.start || day.end || day.hours
+  return day.startKind === 'off' || day.gpsManual === true || (day.source !== 'gps_auto' && Boolean(day.start || day.end || day.hours
     || day.breakMinutes || day.projectHours));
 }
 

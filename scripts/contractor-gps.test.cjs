@@ -331,3 +331,100 @@ test('korte opmeetstop blijft zichtbaar en telt pas mee na expliciete bevestigin
  assert.deepEqual(gps.contractorShortVisits(p.map(x=>({...x,speed_kmh:40})),projects),[]);
  assert.deepEqual(gps.contractorShortVisits(p.map(x=>({...x,accuracy_m:999})),projects),[]);
 });
+
+test('2–4 minuten met drie metingen zijn controleerbaar maar nooit automatisch arbeid', () => {
+  const stop = [point('06:30'),point('06:31'),point('06:32')];
+  assert.equal(gps.calculateContractorGps(stop, projects, null),null);
+  assert.equal(gps.contractorShortVisits(stop.slice(1),projects).length,0);
+  const [visit] = gps.contractorShortVisits(stop,projects);
+  assert.equal(visit.onsiteMinutes,2);
+  const confirmedShortVisits = [{projectId:a,startAt:visit.startAt,endAt:visit.endAt}];
+  assert.equal(gps.calculateContractorGps(stop,projects,null,{confirmedShortVisits}).workMinutes,2);
+});
+
+test('16 december: twee projecten, tussenrit eenmaal, meetgat zichtbaar, vertrek volgt laatste stilstand',()=>{
+  const p = (t,lat) => point(t,lat,'2026-12-16');
+  const route = [p('06:30'),p('06:40'),p('10:20'),p('10:30'),p('11:00',52.4),
+    p('11:10',52.4),p('16:38',52.4),p('16:48',52.4),p('16:51',52.7)];
+  const s = gps.calculateContractorGps([...route.reverse(),p('10:30')],projects,null);
+  assert.deepEqual([s.start,s.end,s.workMinutes],['07:30','17:48',618]);
+  assert.deepEqual(s.projectHours,{[a]:4,[b]:6.3});
+  assert.ok(s.warnings.some(w=>w.includes('20 minuten')));
+  assert.ok(!s.warnings.some(w=>w.includes('voorlopig')));
+});
+
+test('17 december: zakelijke klantbespreking blijft apart, correctie blijft staan bij herimport',()=>{
+  const date='2026-12-17', p=(t,lat)=>point(t,lat,date);
+  const route=[p('06:25'),p('06:35'),p('08:48'),p('08:58'),p('10:28',52.4),
+    p('10:38',52.4),p('16:20',52.4),p('16:30',52.4)];
+  const ownVisits=[{name:'Bespreking',startAt:p('08:58').recorded_at,endAt:p('10:28').recorded_at}];
+  const s=gps.calculateContractorGps(route,projects,null,{ownVisits});
+  assert.deepEqual([s.start,s.end,s.workMinutes,s.ownClientMinutes],['07:25','17:30',515,90]);
+  assert.equal(s.workMinutes+s.ownClientMinutes,605);
+  const day={...c.emptyDay(date),source:'manual',gpsManual:true,start:'07:25',end:'17:30',
+    projectIds:[a,b],projectHours:{[a]:2.55,[b]:6.03},hours:8.58};
+  const data={...c.emptyContractor(),projects,days:[day]};
+  const update={...observation,date,suggestion:gps.calculateContractorGps(route,projects,null)};
+  const merged=gps.applyContractorGpsObservations(data,[update,update],{});
+  assert.deepEqual(merged.days,[day]);
+  assert.ok(c.contractorStateSchema.safeParse(merged).success);
+});
+
+test('Amsterdamse kalenderdag duurt 23 of 25 uur bij de klokwissel',()=>{
+  for(const [date,hours] of [['2026-03-29',23],['2026-10-25',25],['2026-12-16',24]]){
+    const {from,to}=c.amsterdamDayRange(date);
+    assert.equal(Date.parse(to)-Date.parse(from),hours*3600000);
+  }
+});
+
+test('Traccar gebruikt meettijd, bewaart eerdere meting bij gedeeltelijke levering en meldt ontbrekende configuratie',async t=>{
+  const date=c.addDays(c.todayAmsterdam(),-3), key='users/owner/contractor/private';
+  const db=database({rev:1,data:{...c.emptyContractor(),projects},invoiceWeeks:{}});
+  const oldEnv={...process.env}, oldFetch=global.fetch;
+  t.after(()=>{process.env=oldEnv;global.fetch=oldFetch;});
+  Object.assign(process.env,{CALVORA_USER_ID:'owner',TRACCAR_API_TOKEN:'test',TRACCAR_DEVICE_IDENTIFIER:'device'});
+  delete process.env.TRACCAR_SERVER_URL;
+  const server=loader({'firebase-admin/firestore':{FieldValue:{serverTimestamp:()=> 'timestamp'}},
+    './supabase-admin':{supabaseAdmin:{}},'./contractor-geocode':{}})('src/lib/contractor-gps-server.ts');
+  const sync=()=>server.syncContractorGps(db,'owner');
+  await assert.rejects(sync(),{reason:'tracker_config'});
+  assert.equal(db.values.get('users/owner/contractor/gpsSync').leaseUntil,0);
+  process.env.TRACCAR_SERVER_URL='https://tracker.test';
+  const fixes=['07:00','07:10','07:20'].map(clock=>({...point(clock,52.2,date),
+    fixTime:point(clock,52.2,date).recorded_at,deviceTime:point(clock,52.2,c.addDays(date,1)).recorded_at}));
+  global.fetch=async url=>({ok:true,json:async()=>url.includes('/api/devices')?[{id:1,uniqueId:'device'}]:fixes});
+  await sync();
+  const proof=db.values.get(key+'/gpsDays/'+date);
+  assert.equal(proof.suggestion.workMinutes,20);
+  proof.checkedAt='2020-01-01T00:00:00Z';
+  fixes.splice(1);
+  assert.ok((await sync()).warnings.some(w=>w.includes('minder GPS-punten')));
+  assert.equal(db.values.get(key+'/gpsDays/'+date).pointCount,3);
+  assert.equal(db.values.get(key).data.days.find(d=>d.date===date).hours,.33);
+});
+
+test('eigen klanturen met seconden en zomertijd gebruiken de lokale offset van het bezoek',()=>{
+  const {amsterdamVisitTime}=loader({'./supabase-admin':{},'./contractor-geocode':{},'./maps':{}})('src/lib/contractor-context-server.ts');
+  assert.equal(amsterdamVisitTime('2026-03-29','09:58:30'),'2026-03-29T07:58:30.000Z');
+  assert.equal(amsterdamVisitTime('2026-10-25','11:28'),'2026-10-25T10:28:00.000Z');
+  assert.equal(amsterdamVisitTime('2026-12-17','09:58:00'),'2026-12-17T08:58:00.000Z');
+});
+
+test('GPS-controle en uren delen apparaat, herstellen van tijdelijke uitval en melden geweigerde toegang',async t=>{
+  const oldEnv={...process.env}, oldFetch=global.fetch;
+  t.after(()=>{process.env=oldEnv;global.fetch=oldFetch;});
+  Object.assign(process.env,{TRACCAR_SERVER_URL:'https://tracker.test/api/',TRACCAR_API_TOKEN:'dummy',TRACCAR_DEVICE_IDENTIFIER:'device'});
+  const health=load('src/lib/gps-health-server.ts');
+  let calls=0;
+  global.fetch=async url=>{
+    calls++;
+    assert.ok(!url.includes('/api/api/'));
+    if(calls===1)return {ok:false,status:503};
+    return {ok:true,json:async()=>url.includes('/devices')?[{id:1,uniqueId:'device',positionId:2}]:
+      [{deviceId:1,fixTime:new Date().toISOString()}]};
+  };
+  assert.equal((await health.readGpsHealth()).state,'ok');
+  assert.equal(calls,3);
+  global.fetch=async()=>({ok:false,status:401});
+  await assert.rejects(health.readGpsHealth(),{reason:'tracker_http_401'});
+});

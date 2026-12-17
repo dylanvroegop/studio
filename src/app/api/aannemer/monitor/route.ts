@@ -1,3 +1,5 @@
+import { GpsSyncError } from '@/lib/traccar-client-server';
+import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { initFirebaseAdmin } from '@/firebase/admin';
 import { supabaseAdmin } from '@/lib/supabase-admin';
@@ -19,14 +21,18 @@ export async function POST(request:Request):Promise<NextResponse>{
   const {firestore}=initFirebaseAdmin();
   const status=firestore.doc(`users/${uid}/contractor/worker`);
   await status.set({heartbeatAt:Date.now(),state:'running'},{merge:true});
-  let syncError=false;
+  let syncError: string | null = null;
   try { await syncContractorGps(firestore,uid); }
-  catch { syncError=true; }
+  catch (error) {
+    syncError = error instanceof GpsSyncError ? error.reason :
+      error instanceof z.ZodError ? 'invalid_state' : 'sync_failed';
+    console.error('[aannemer/monitor]', syncError);
+  }
   // Een GPS-storing mag de controlevraag over ontbrekende uren niet blokkeren.
   try {
     const sent=await sendContractorDayCheck(uid);
-    await status.set({state:syncError?'gps_error':'idle',lastCompletedAt:Date.now(),sent},{merge:true});
-    return NextResponse.json({ok:!syncError,sent},{status:syncError?503:200,headers});
+    await status.set({state:syncError?'gps_error':'idle',lastCompletedAt:Date.now(),syncError,sent},{merge:true});
+    return NextResponse.json({ok:!syncError,sent,...(syncError ? {reason:syncError} : {})},{status:syncError?503:200,headers});
   }catch{
     await status.set({state:'error',lastErrorAt:Date.now()},{merge:true});
     return NextResponse.json({error:'Dagcontrole mislukt.'},{status:503,headers});

@@ -1,7 +1,8 @@
+import { GpsSyncError, traccarList, trackerDevice } from './traccar-client-server';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { addDays, amsterdamDayRange, contractorStateSchema, todayAmsterdam, weekDays, type ContractorState, type GpsPoint } from './contractor';
-import { CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorShortVisitWarnings, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
+import { contractorShortVisits, CONTRACTOR_GPS_CALCULATION_VERSION, applyContractorGpsObservations, calculateContractorGps, contractorShortVisitWarnings, contractorGpsDates, contractorLocationKey, type ContractorGpsDay } from './contractor-gps';
 import { geocodeContractorAddress } from './contractor-geocode';
 import { loadContractorOwnContext } from './contractor-context-server';
 import { calculateContractorTravel } from './contractor-travel-server';
@@ -16,23 +17,14 @@ export interface ContractorGpsSyncResult {
   from?: string;
 }
 
-async function traccar<T>(path: string): Promise<T> {
-  const token = process.env.TRACCAR_API_TOKEN?.trim();
-  const server = process.env.TRACCAR_SERVER_URL?.trim().replace(/\/$/, '');
-  if (!token || !server) throw new Error('GPS-tracker is niet ingesteld.');
-  const response = await fetch(server + path, { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-    cache: 'no-store', signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error('GPS-punten ophalen mislukt. Bestaande uren blijven behouden.');
-  return response.json() as Promise<T>;
-}
-
 async function loadDay(deviceId: number, date: string): Promise<GpsPoint[]> {
   const range = amsterdamDayRange(date);
-  const raw = await traccar<Array<{ latitude: number; longitude: number; speed?: number; accuracy?: number; valid?: boolean; deviceTime?: string; fixTime?: string; serverTime?: string }>>(
+  const raw = await traccarList<{ latitude: number; longitude: number; speed?: number; accuracy?: number; valid?: boolean; deviceTime?: string; fixTime?: string; serverTime?: string }>(
     '/api/positions?' + new URLSearchParams({ deviceId: String(deviceId), ...range }));
   return raw.filter(p => p.valid !== false).map(p => ({ latitude: p.latitude, longitude: p.longitude,
     speed_kmh: typeof p.speed === 'number' ? p.speed * 1.852 : null, accuracy_m: p.accuracy ?? null,
-    recorded_at: p.deviceTime || p.fixTime || p.serverTime || '' }))
+    // Traccar selecteert op fixTime. Een latere upload mag geen nieuwe werktijd opleveren.
+    recorded_at: p.fixTime || p.deviceTime || '' }))
     .filter(p => Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90 && Number.isFinite(p.longitude) && Math.abs(p.longitude) <= 180
       && (p.accuracy_m == null || (p.accuracy_m >= 0 && p.accuracy_m <= 150))
       && Date.parse(p.recorded_at) >= Date.parse(range.from) && Date.parse(p.recorded_at) < Date.parse(range.to) && Date.parse(p.recorded_at) <= Date.now())
@@ -98,34 +90,49 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
     // starten we bij de administratie, minimaal de afgelopen 30 dagen. Oudere
     // weken openen verruimt het begin blijvend, ook bij later ingevulde adressen.
     const from = [String(acquired.from || today), trackingFrom || today, addDays(today, -30), ...datesInState, ...(week && week <= today ? [week] : [])].sort()[0];
-    const own = await loadContractorOwnContext(firestore, uid, from, today);
+    const own = await loadContractorOwnContext(firestore, uid, from, today).catch(() => {
+      throw new GpsSyncError('own_context', 'Controle van eigen klanturen of projectadressen mislukt.');
+    });
     warnings.push(...own.warnings);
     const key = fingerprint(data, own.signature);
     const reset = acquired.fingerprint !== key || from < String(acquired.from || today);
     const cursor = reset ? from : String(acquired.cursor || from);
     const backfill = contractorGpsDates(cursor, today, 3);
-    const dates = [...new Set([...(week ? weekDays(week) : []), addDays(today, -1), today, ...backfill])].filter(d => d <= today).sort();
+    // Controleer ook later binnengekomen fixen nadat de historische scan klaar is.
+    const recent = contractorGpsDates(addDays(today, -6), today);
+    const dates = [...new Set([...(week ? weekDays(week) : []), ...recent, ...backfill])].filter(d => d <= today).sort();
     const cached = await firestore.getAll(...dates.map(d => ref.collection('gpsDays').doc(d)));
     const due = dates.filter((date, index) => {
       const previous = cached[index].data() as ContractorGpsDay | undefined;
-      return !previous || previous.fingerprint !== key || (data.profile.fixedTravel && !previous.travel?.complete && Boolean(previous.suggestion || data.days.find(d=>d.date===date)?.projectIds.length)) || Date.now() - Date.parse(previous.checkedAt) > (date >= addDays(today, -1) ? 240_000 : 86400_000);
+      if (!previous || previous.fingerprint !== key) return true;
+      if (data.profile.fixedTravel && !previous.travel?.complete &&
+        (previous.suggestion || data.days.find(d => d.date === date)?.projectIds.length)) return true;
+      const ttl = date >= addDays(today, -1) ? 240_000 : recent.includes(date) ? 3600_000 : 86400_000;
+      return Date.now() - Date.parse(previous.checkedAt) > ttl;
     });
     const observations: ContractorGpsDay[] = [];
+    let failure: GpsSyncError | undefined;
     const completed = new Set(dates.filter(d => !due.includes(d)));
     if (due.length && data.projects.some(p => p.active && p.coords)) {
-      const identifier = process.env.TRACCAR_DEVICE_IDENTIFIER?.trim();
-      if (!identifier) throw new Error('GPS-apparaat is niet ingesteld.');
-      const devices = await traccar<Array<{ id: number; uniqueId: string }>>('/api/devices?uniqueId=' + encodeURIComponent(identifier));
-      const device = devices.find(d => d.uniqueId === identifier);
-      if (!device) throw new Error('GPS-apparaat niet gevonden.');
+      const device = await trackerDevice();
       for (let i = 0; i < due.length; i += 4) {
         await Promise.all(due.slice(i, i + 4).map(async date => {
           try {
             const points = await loadDay(device.id, date);
+            const previous = cached[dates.indexOf(date)].data() as ContractorGpsDay | undefined;
             const day = data.days.find(d => d.date === date);
+            const shortVisits = contractorShortVisits(points, data.projects, {ownSites:own.sites})
+              .map(v => ({projectId:v.site.key, startAt:v.startAt, endAt:v.endAt}));
             const suggestion = calculateContractorGps(points, data.projects, data.profile.originCoords, {
               ownSites: own.sites, ownVisits: own.visits[date], startKind: day?.startKind, startTime: day?.startTime, confirmedShortVisits: day?.confirmedShortVisits,
             });
+            // Een onvolledige herlevering mag een bewezen werkdag niet inkorten of wissen.
+            if (previous?.suggestion && points.length < previous.pointCount &&
+              (!suggestion || suggestion.start > previous.suggestion.start || suggestion.end < previous.suggestion.end)) {
+              completed.add(date);
+              warnings.push(date + ': minder GPS-punten dan bij de vorige meting. Eerdere meting behouden.');
+              return;
+            }
             let travel;
             const routeWarnings: string[] = [];
             try { travel = await calculateContractorTravel(firestore, uid, data, date, points, suggestion); }
@@ -133,13 +140,18 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
             // Vaste vergoeding mag nooit terugvallen op de feitelijke hotelrit.
             if (data.profile.fixedTravel && !travel) travel = { origin:data.profile.originAddress,kmOut:0,kmDay:0,kmBack:0,complete:false,legs:[],warnings:[] };
             observations.push({ date, checkedAt: new Date().toISOString(), fingerprint: key, pointCount: points.length,
-              suggestion, ...(travel ? {travel} : {}), warnings: [...warnings, ...routeWarnings, ...contractorShortVisitWarnings(points, data.projects, {ownSites:own.sites,confirmedShortVisits:day?.confirmedShortVisits}),
+              suggestion, shortVisits, ...(travel ? {travel} : {}), warnings: [...warnings, ...routeWarnings, ...contractorShortVisitWarnings(points, data.projects, {ownSites:own.sites,confirmedShortVisits:day?.confirmedShortVisits}),
                 ...(!points.length ? ['Geen GPS-punten ontvangen voor deze dag.'] : [])] });
             completed.add(date);
-          } catch { warnings.push(`${date}: GPS ophalen mislukt; bestaande uren blijven behouden.`); }
+          } catch (error) {
+            failure = error instanceof GpsSyncError ? error :
+              new GpsSyncError('day_processing', 'GPS-verwerking mislukt.');
+            warnings.push(date + ': ' + failure.message + ' Eerdere uren behouden.');
+          }
         }));
       }
     }
+    if (failure && !observations.length) throw failure;
     let nextCursor = cursor;
     for (const date of backfill) { if (!completed.has(date)) break; nextCursor = addDays(date, 1); }
     return await firestore.runTransaction(async tx => {
@@ -168,6 +180,9 @@ export async function syncContractorGps(firestore: FirebaseFirestore.Firestore, 
       for (const observation of observations) tx.set(ref.collection('gpsDays').doc(observation.date), observation);
       tx.set(metaRef, { fingerprint: key, from, trackingFrom, cursor: nextCursor, locationOffset: offset + missing.length, leaseUntil: 0, checkedAt: new Date().toISOString(), warnings }, { merge: true });
       return { updatedDays, warnings, pending: own.pending || (nextCursor <= today && nextCursor !== cursor), from };
+    }).catch(error => {
+      if (error instanceof GpsSyncError) throw error;
+      throw new GpsSyncError('save', 'GPS-resultaten opslaan mislukt.');
     });
   } finally {
     await firestore.runTransaction(async tx => {

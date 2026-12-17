@@ -273,5 +273,5 @@ export function buildGpsSessionDrafts(
     }
   }
 
-  return drafts.filter((draft) => draft.onsiteMinutes >= 5);
+  return drafts.filter((draft) => draft.onsiteMinutes >= minimumMinutes);
 }

@@ -16,6 +16,18 @@ env:
     secret: N8N_ERROR_WEBHOOK_URL
   - variable: N8N_HEADER_SECRET
     secret: N8N_HEADER_SECRET
+  - variable: TRACCAR_SERVER_URL
+    secret: TRACCAR_SERVER_URL
+    availability: [RUNTIME]
+  - variable: TRACCAR_DEVICE_IDENTIFIER
+    secret: TRACCAR_DEVICE_IDENTIFIER
+    availability: [RUNTIME]
+  - variable: TRACCAR_API_TOKEN
+    secret: TRACCAR_API_TOKEN
+    availability: [RUNTIME]
+  - variable: GOOGLE_GEOCODING_API_KEY
+    secret: GOOGLE_GEOCODING_API_KEY
+    availability: [RUNTIME]
   - variable: CALVORA_USER_ID
     secret: CALVORA_USER_ID
   - variable: OPENAI_API_KEY

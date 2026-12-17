@@ -6,7 +6,7 @@ const vm = require('node:vm');
 function load(file) {
   const module = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, Date, process, require: name => name === '@/lib/gps-health' ? load('src/lib/gps-health.ts') : require(name) });
+  vm.runInNewContext(code, { module, exports: module.exports, Date, process, require: name => name === './traccar-client-server' ? {} : name === '@/lib/gps-health' ? load('src/lib/gps-health.ts') : require(name) });
   return module.exports;
 }
 const { recentGpsHealth } = load('src/lib/gps-health-server.ts');
