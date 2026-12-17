@@ -12,8 +12,10 @@ export function InstalledAppStartRedirect() {
 
     // Bestaande beginschermiconen kunnen nog het oude startadres bewaren.
     // Alleen bij het laden corrigeren; navigatie en diepe links blijven werken.
-    if (standalone && window.location.pathname.replace(/\/$/, '') === '/dashboard') {
-      router.replace('/offertes');
+    const { pathname, search, hash } = window.location;
+    const path = pathname.replace(/\/$/, '');
+    if (standalone && !search && !hash && (path === '/dashboard' || path === '/offertes')) {
+      router.replace('/aannemer');
     }
   }, [router]);
 

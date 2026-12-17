@@ -22,7 +22,7 @@ const nextConfig = {
           key: 'user-agent',
           value: '.*(?:iPhone|iPod|Android.*Mobile|Windows Phone).*',
         }],
-        destination: '/offertes',
+        destination: '/aannemer',
         permanent: false,
       },
       {

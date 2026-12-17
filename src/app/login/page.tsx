@@ -43,7 +43,7 @@ function LoginPageContent() {
   const { user, isUserLoading } = useUser();
   const { toast } = useToast();
   const claimAttemptedRef = useRef<string | null>(null);
-  const nextPath = resolveSafeNextPath(searchParams.get('next'));
+  const nextPath = resolveSafeNextPath(searchParams.get('next')) || '/aannemer';
 
   const checkoutSessionId =
     (searchParams.get('session_id') || searchParams.get('stripe_session_id') || searchParams.get('checkout_session_id') || '').trim();
@@ -125,7 +125,7 @@ function LoginPageContent() {
     if (!sessionOk) return;
 
     await claimStripeSessionIfPresent(firebaseUser);
-    router.push(nextPath || '/offertes');
+    router.push(nextPath);
   };
 
   useEffect(() => {
@@ -145,7 +145,7 @@ function LoginPageContent() {
         }
 
         await claimStripeSessionIfPresent(user);
-        if (!cancelled) router.push(nextPath || '/offertes');
+        if (!cancelled) router.push(nextPath);
       })();
 
       return () => {
