@@ -7,6 +7,8 @@ import { gpsDailyReminderId, nextGpsAlert, type GpsAlertState } from '@/lib/gps-
 import { deliverAppMessage } from '@/lib/push-inbox';
 import { pushUser, pushError, pushHeaders } from '@/lib/push-server';
 
+// Gebruik dezelfde Europese netwerkroute voor de GPS-controle en urenimport.
+export const preferredRegion = 'fra1';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;

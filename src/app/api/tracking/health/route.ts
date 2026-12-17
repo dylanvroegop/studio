@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { initFirebaseAdmin } from '@/firebase/admin';
 import { gpsHealth } from '@/lib/gps-health';
 import { readGpsHealth } from '@/lib/gps-health-server';
+// Gebruik dezelfde Europese netwerkroute voor de GPS-controle en urenimport.
+export const preferredRegion = 'fra1';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
