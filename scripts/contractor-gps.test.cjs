@@ -428,3 +428,24 @@ test('GPS-controle en uren delen apparaat, herstellen van tijdelijke uitval en m
   global.fetch=async()=>({ok:false,status:401});
   await assert.rejects(health.readGpsHealth(),{reason:'tracker_http_401'});
 });
+
+test('IPv4 herstelt netwerkfouten op dezelfde host, certificaatfouten blijven geblokkeerd', async t=>{
+  const {EventEmitter}=require('node:events');
+  const oldEnv={...process.env}, oldFetch=global.fetch;
+  t.after(()=>{process.env=oldEnv;global.fetch=oldFetch;});
+  Object.assign(process.env,{TRACCAR_SERVER_URL:'https://tracker.test',TRACCAR_API_TOKEN:'dummy'});
+  let calls=0;
+  const client=loader({'node:https':{get(url,opts,cb){
+    calls++;
+    assert.equal(opts.family,4);assert.equal(url.hostname,'tracker.test');
+    assert.notEqual(opts.rejectUnauthorized,false);
+    const res=new EventEmitter();res.statusCode=200;cb(res);
+    res.emit('data',Buffer.from('[{"id":7}]'));res.emit('end');
+    return new EventEmitter();
+  }}})('src/lib/traccar-client-server.ts');
+  global.fetch=async()=>{throw new TypeError('fetch failed',{cause:{code:'ENETUNREACH'}})};
+  assert.deepEqual(await client.traccarList('/api/devices'),[{id:7}]);
+  global.fetch=async()=>{throw new TypeError('private',{cause:{code:'CERT_HAS_EXPIRED'}})};
+  await assert.rejects(client.traccarList('/api/devices'),{reason:'tracker_cert_has_expired'});
+  assert.equal(calls,1);
+});
