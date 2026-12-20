@@ -33,10 +33,12 @@ export function DashboardHeader({
   user,
   title,
   hideAccountOnMobile = false,
+  compact = false,
 }: {
   user: User | null;
   title?: string;
   hideAccountOnMobile?: boolean;
+  compact?: boolean;
 }) {
   const pathname = usePathname();
   const titleIconMeta = useMemo(() => {
@@ -158,7 +160,7 @@ export function DashboardHeader({
 
 
   return (
-    <header className="relative flex h-16 items-center justify-between border-b bg-background/95 px-3 pl-16 backdrop-blur-xl sm:h-20 sm:px-4 sm:pl-4 md:h-24 md:px-6">
+    <header className={cn('relative flex items-center justify-between border-b bg-background/95 px-3 pl-16 backdrop-blur-xl sm:px-4 sm:pl-4 md:px-6', compact ? 'h-14' : 'h-16 sm:h-20 md:h-24')}>
       <div className="min-w-0 flex-1">
         {title && (
           <div className="flex min-w-0 items-center gap-2 sm:absolute sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2">

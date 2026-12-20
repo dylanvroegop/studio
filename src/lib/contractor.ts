@@ -18,6 +18,7 @@ export const contractorProfileSchema = z.object({
 });
 export const contractorProjectSchema = z.object({
   id, name: text(120), address: text(300), coords: coord, active: z.boolean(),
+  description: text(300).optional(),
 });
 export const contractorMaterialSchema = z.object({
   id, projectId: id,
@@ -55,7 +56,7 @@ export const contractorDaySchema = z.object({
     }
   });
 export const contractorTaskSchema = z.object({
-  id, projectId: id, text: text(300).min(1), done: z.boolean(), date,
+  id, projectId: id, text: z.string().trim().min(1, 'Vul de klus- of materiaalregel in.').max(300), done: z.boolean(), date,
 });
 export const contractorBriefingSchema = z.object({
   id, projectId: id, summary: text(240), date,
@@ -88,16 +89,18 @@ export const contractorStateSchema = z.object({
   projects: z.array(contractorProjectSchema).max(80),
   days: z.array(contractorDaySchema).max(1000),
   tasks: z.array(contractorTaskSchema).max(600),
+  shopping: z.array(contractorTaskSchema).max(600).optional(),
   briefings: z.array(contractorBriefingSchema).max(150),
 }).superRefine((value, ctx) => {
   const projectIds = new Set(value.projects.map(p => p.id));
   const distinct = (values: string[]) => new Set(values).size === values.length;
   if (!distinct(value.projects.map(p => p.id)) || !distinct(value.days.map(d => d.date))
-      || !distinct(value.tasks.map(t => t.id)) || !distinct(value.briefings.map(b => b.id))) {
+      || !distinct(value.tasks.map(t => t.id)) || !distinct((value.shopping || []).map(t => t.id)) || !distinct(value.briefings.map(b => b.id))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Dubbele records.' });
   }
   if (value.days.some(d => d.projectIds.some(p => !projectIds.has(p)) || (d.materials || []).some(row => !projectIds.has(row.projectId)))
       || value.tasks.some(t => !projectIds.has(t.projectId))
+      || (value.shopping || []).some(t => !projectIds.has(t.projectId))
       || value.briefings.some(b => !projectIds.has(b.projectId))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Project ontbreekt.' });
   }

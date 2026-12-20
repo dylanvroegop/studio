@@ -154,6 +154,24 @@ test('server koppelt later adres, herkent eerdere dag en bewaart handmatige invo
 });
 
 const {mergeContractorSave}=load('src/lib/contractor-save.ts');
+test('projectboodschappen en omschrijving blijven behouden bij GPS bijwerken',()=>{
+ const base={...c.emptyContractor(),projects,days:[]};
+ const row={id:'10000000-0000-4000-8000-000000000003',projectId:a,text:'Buitendeur',done:false,date:'2026-12-20'};
+ const edited={...base,shopping:[row],projects:projects.map(p=>({...p,description:'Afbouw'}))};
+ const latest=gps.applyContractorGpsObservations(base,[observation],{});
+ const merged=mergeContractorSave(base,edited,latest);
+ assert.deepEqual(merged.shopping,[row]);assert.equal(merged.projects[0].description,'Afbouw');
+ assert.equal(merged.days[0].hours,suggestion.hours);
+});
+test('eerste boodschappen op twee apparaten worden per regel samengevoegd',()=>{
+ const base={...c.emptyContractor(),projects,days:[]};
+ const first={id:'10000000-0000-4000-8000-000000000003',projectId:a,text:'Buitendeur',done:false,date:'2026-12-20'};
+ const second={...first,id:'10000000-0000-4000-8000-000000000004',projectId:b,text:'Binnendeur'};
+ const merged=mergeContractorSave(base,{...base,shopping:[first]},{...base,shopping:[second]});
+ assert.deepEqual(new Set(merged.shopping.map(row=>row.text)),new Set(['Buitendeur','Binnendeur']));
+ const saved={...base,shopping:[first]};
+ assert.throws(()=>mergeContractorSave(saved,{...saved,shopping:[{...first,text:'Deur A'}]},{...saved,shopping:[{...first,text:'Deur B'}]}),/elders handmatig/);
+});
 test('nieuwe rekenregel herberekent gecachte automatische dagen en herstart de historische scan',async()=>{
  const today=c.todayAmsterdam(), date=c.addDays(today,-2), from=c.addDays(today,-30);
  const oldDay={...c.emptyDay(date),source:'gps_auto',start:'07:17',end:'17:56',hours:9.35,projectIds:[a],projectHours:{[a]:9.35}};

@@ -7,6 +7,9 @@ import { AppNavigation } from '@/components/AppNavigation';
 import { DashboardHeader } from '@/components/DashboardHeader';
 import { ContractorProjection } from '@/components/contractor/ContractorProjection';
 import { ContractorMaterials } from '@/components/contractor/ContractorMaterials';
+import { ContractorProjects } from '@/components/contractor/ContractorProjects';
+import { useProjectRecorder } from '@/hooks/use-project-recorder';
+import { addContractorBriefing, contractorBriefingReportSchema } from '@/lib/contractor-briefing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -16,14 +19,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
 import { addDays, dayKm, daysForWeek, emptyContractor, emptyDay, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
-import { ChevronLeft, ChevronRight, MapPin, Mic, Navigation, Plus, ReceiptText, Save, Square, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, Navigation, ReceiptText, Save } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
 const fmt = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 2 }).format(n);
 const duration = (hours: number) => { const minutes = Math.round(hours * 60); return `${Math.floor(minutes / 60)} uur ${minutes % 60} min`; };
 const shortDate = (d: string) => new Intl.DateTimeFormat('nl-NL', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' }).format(new Date(d + 'T12:00:00Z'));
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 text-sm';
-const MAX_AUDIO = 3_500_000;
 const clamp = (value: string, max: number) => Math.min(max, Math.max(0, Number(value) || 0));
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -38,7 +40,6 @@ function RouteButton({ address }: { address: string }) {
       : <span><Navigation className="mr-2 h-4 w-4" />Route</span>}
   </Button>;
 }
-type Briefing = { summary: string; tasks: string[]; transcript: string };
 type ApiData = { rev: number; data: ContractorState; invoiceWeeks: Record<string, WeekInvoice> };
 
 export default function AannemerPage() {
@@ -53,26 +54,19 @@ export default function AannemerPage() {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('week');
+  const [tab, setTab] = useState('projects');
   const [selectedDate, setSelectedDate] = useState(todayAmsterdam);
   const [startTime, setStartTime] = useState('07:30');
   const [startCheck, setStartCheck] = useState(false);
   const [gpsDays, setGpsDays] = useState<ContractorGpsDay[]>([]);
-  const [gpsStatus, setGpsStatus] = useState('');
+  const [gpsStatus, setGpsStatus] = useState('GPS controleren…');
   const [savedVersion, setSavedVersion] = useState(0);
   const [confirmation, setConfirmation] = useState<{ text: string; action: () => void } | null>(null);
   const syncing = useRef(false);
+  const editVersion = useRef(0);
   const [gps, setGps] = useState<GpsSuggestion | null>(null);
-  const [taskProject, setTaskProject] = useState('');
-  const [taskText, setTaskText] = useState('');
-  const [transcript, setTranscript] = useState('');
-  const [briefing, setBriefing] = useState<Briefing | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [audio, setAudio] = useState<File | null>(null);
-  const recorder = useRef<MediaRecorder | null>(null);
-  const recordingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const projectRecorder = useProjectRecorder(processRecording, setError);
+  const recording = projectRecorder.active;
   const today = todayAmsterdam();
   const week = mondayOf(selectedDate);
   const currentDays = daysForWeek(data, week);
@@ -89,7 +83,6 @@ export default function AannemerPage() {
   liveSync.current = { dirty, busy, recording };
   const activeProjects = data.projects.filter(p => p.active);
   const projectName = (id: string) => data.projects.find(p => p.id === id)?.name || data.projects.find(p => p.id === id)?.address || 'Project';
-  const briefingProject = taskProject || activeProjects[0]?.id || '';
 
   const request = useCallback(async (path: string, options: RequestInit = {}) => {
     if (!user) throw new Error('Log opnieuw in.');
@@ -116,8 +109,8 @@ export default function AannemerPage() {
     request('/api/aannemer').then((r: ApiData) => {
       if (cancelled) return;
       setData(r.data); savedData.current = r.data; setRev(r.rev); setLockedWeeks(r.invoiceWeeks); setDirty(false);
-      setTaskProject('');
       const params = new URLSearchParams(window.location.search), date=params.get('date');
+      setTab(params.has('date') || params.has('check') ? 'week' : 'projects');
       setSelectedDate(date && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) ? date : todayAmsterdam());
       setStartCheck(params.get('check')==='start'); setGps(null);
     }).catch((e: Error) => { if (!cancelled) setError(e.message); })
@@ -135,18 +128,23 @@ export default function AannemerPage() {
         timer = setTimeout(refresh, 5000); return;
       }
       syncing.current = true;
+      const versionAtStart = editVersion.current;
       setBusy('GPS bijwerken');
       let pending = false;
       try {
         const result = await request('/api/aannemer/gps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ week }) });
         if (cancelled) return;
-        setData(result.data); savedData.current = result.data; setRev(result.rev); setLockedWeeks(result.invoiceWeeks);
+        // Laat invoer tijdens de GPS-controle staan. Opslaan voegt die via de
+        // bestaande revisiecontrole samen met de bijgewerkte servergegevens.
+        if (editVersion.current === versionAtStart) {
+          setData(result.data); savedData.current = result.data; setRev(result.rev);
+        }
+        setLockedWeeks(result.invoiceWeeks);
         setGpsDays(result.gpsDays || []);
         pending = Boolean(result.sync?.pending);
-        const warnings = result.sync?.warnings || [];
-        setGpsStatus(warnings.length ? warnings.join(' ') : pending ? 'Eerdere dagen worden automatisch gecontroleerd.' : 'GPS automatisch bijgewerkt.');
+        setGpsStatus(pending ? 'GPS controleren…' : 'GPS bijgewerkt');
       } catch (e) {
-        if (!cancelled) setGpsStatus(e instanceof Error ? e.message : 'GPS bijwerken mislukt; automatisch opnieuw proberen.');
+        if (!cancelled) setGpsStatus('GPS tijdelijk niet bijgewerkt · nieuwe poging volgt');
       } finally {
         syncing.current = false;
         setBusy(value => value === 'GPS bijwerken' ? '' : value);
@@ -158,16 +156,9 @@ export default function AannemerPage() {
     document.addEventListener('visibilitychange', visible);
     return () => { cancelled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
   }, [user, loading, week, savedVersion, request]);
-  useEffect(() => () => {
-    if (recordingTimeout.current) clearTimeout(recordingTimeout.current);
-    if (recorder.current && recorder.current.state !== 'inactive') {
-      recorder.current.onstop = null;
-      recorder.current.stop();
-    }
-    streamRef.current?.getTracks().forEach(t => t.stop());
-  }, []);
 
   function change(fn: (old: ContractorState) => ContractorState) {
+    editVersion.current += 1;
     setData(fn); setDirty(true); setMessage('');
   }
   function changeProfile(patch: Partial<ContractorProfile>) {
@@ -213,9 +204,12 @@ export default function AannemerPage() {
     setGps(null);
   }
   function selectDate(date: string) { if (date) { setSelectedDate(date); setGps(null); } }
-  async function save(): Promise<number> {
-    if (!dirty) return rev;
-    for (const entry of data.days) {
+  async function save(nextData: ContractorState = data): Promise<number> {
+    if (!dirty && nextData === data) return rev;
+    if ([...nextData.tasks, ...(nextData.shopping || [])].some(row => !row.text.trim())) {
+      throw new Error('Vul de lege klus- of materiaalregel in, of verwijder die regel.');
+    }
+    for (const entry of nextData.days) {
       const issue = projectHoursIssue(entry);
       if (issue) throw new Error(shortDate(entry.date) + ': ' + issue);
       for (const row of entry.materials || []) {
@@ -224,7 +218,7 @@ export default function AannemerPage() {
       }
     }
     const result = await request('/api/aannemer', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data, base: savedData.current }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data: nextData, base: savedData.current }),
     });
     if (result.data) { setData(result.data); savedData.current = result.data; }
     setRev(result.rev); setDirty(false); setMessage('Opgeslagen.'); setSavedVersion(v => v + 1);
@@ -293,7 +287,7 @@ export default function AannemerPage() {
       setData(result.data); savedData.current = result.data; setRev(result.rev); setLockedWeeks(result.invoiceWeeks); setGpsDays(result.gpsDays || []);
       const observation = (result.gpsDays as ContractorGpsDay[]).find(d => d.date === selectedDate);
       setGps(observation?.suggestion || null);
-      setGpsStatus(result.sync?.warnings?.join(' ') || 'GPS automatisch bijgewerkt.');
+      setGpsStatus(result.sync?.pending ? 'GPS controleren…' : 'GPS bijgewerkt');
       if (!observation?.suggestion) setMessage('Nog geen herkenbaar projectbezoek op deze dag.');
     });
   }
@@ -328,102 +322,44 @@ export default function AannemerPage() {
       changeDay({ kmOut, kmBack }); setMessage('Heen- en terugrit berekend op basis van de route. Dit zijn de afgesproken vergoedingskilometers, ook bij verblijf in een hotel.');
     });
   }
-  function addProject() {
-    const id = crypto.randomUUID();
-    change(old => ({ ...old, projects: [...old.projects, { id, name: '', address: '', coords: null, active: true }] }));
-    if (!briefingProject) setTaskProject(id);
-  }
-  function addTask() {
-    const value = taskText.trim();
-    if (!briefingProject || !value) return;
-    change(old => ({ ...old, tasks: [...old.tasks, { id: crypto.randomUUID(), projectId: briefingProject, text: value, done: false, date: today }] }));
-    setTaskText('');
-  }
-  async function startRecording() {
-    if (!consent || recording || busy) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setError('Opnemen wordt niet ondersteund. Plak een transcript of upload audio.'); return; }
-    setError(''); setMessage('');
-    let stream: MediaStream | null = null;
+  async function processRecording(projectId: string, audio: File, signal: AbortSignal): Promise<void> {
+    setBusy('Opname verwerken'); setError(''); setMessage('');
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t));
-      const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 24000 });
-      recorder.current = rec;
-      const chunks: Blob[] = [];
-      let size = 0;
-      rec.ondataavailable = event => {
-        if (!event.data.size) return;
-        chunks.push(event.data); size += event.data.size;
-        if (size >= MAX_AUDIO - 200000 && rec.state !== 'inactive') rec.stop();
-      };
-      rec.onerror = () => { setError('Opname mislukt. Probeer opnieuw.'); if (rec.state !== 'inactive') rec.stop(); };
-      rec.onstop = () => {
-        if (recordingTimeout.current) clearTimeout(recordingTimeout.current);
-        stream?.getTracks().forEach(t => t.stop());
-        streamRef.current = null; recorder.current = null; setRecording(false);
-        const type = rec.mimeType || chunks[0]?.type || 'audio/webm';
-        const ext = type.includes('mp4') ? 'm4a' : 'webm';
-        const file = new File(chunks, 'werkbespreking.' + ext, { type });
-        if (file.size > MAX_AUDIO || file.size === 0) setError('Opname leeg of te groot. Gebruik kortere opnames.');
-        else { setAudio(file); setMessage('Opname klaar. Maak de werklijst met AI.'); }
-      };
-      rec.start(1000);
-      setRecording(true); setAudio(null); setBriefing(null);
-      recordingTimeout.current = setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, 12 * 60_000);
-    } catch {
-      stream?.getTracks().forEach(t => t.stop()); streamRef.current = null;
-      setRecording(false); setError('Microfoon niet beschikbaar. Controleer de toestemming.');
-    }
-  }
-  async function analyzeBriefing() {
-    if (!briefingProject || (!transcript.trim() && !audio)) return;
-    await run('Werklijst maken', async () => {
       const form = new FormData();
-      form.append('text', transcript);
-      if (audio) form.append('audio', audio);
-      try {
-        const result = await request('/api/aannemer/werkbespreking', { method: 'POST', body: form });
-        setBriefing(result); setTranscript(result.transcript); setAudio(null);
-      } catch (error) {
-        const t = (error as Error & { transcript?: string }).transcript;
-        if (t && t !== transcript) { setTranscript(t); setAudio(null); }
-        throw error;
+      form.append('audio', audio);
+      const result = await request('/api/aannemer/werkbespreking', { method: 'POST', body: form, signal });
+      signal.throwIfAborted();
+      const report = contractorBriefingReportSchema.parse(result);
+      if (!report.tasks.length && !report.materials.length) {
+        setMessage('Geen klussen of materialen herkend.'); return;
       }
-    });
-  }
-  function acceptBriefing() {
-    if (!briefing || !briefingProject) return;
-    const tasks = briefing.tasks.map(t => t.trim()).filter(Boolean);
-    const summary = briefing.summary.trim();
-    if (!tasks.length && !summary) return;
-    change(old => {
-      const existing = new Set(old.tasks.filter(t => t.projectId === briefingProject).map(t => t.text.trim().toLowerCase()));
-      const unique = tasks.filter(t => { const key = t.toLowerCase(); if (existing.has(key)) return false; existing.add(key); return true; });
-      return { ...old, tasks: [...old.tasks, ...unique.map(text => ({ id: crypto.randomUUID(), projectId: briefingProject, text, done: false, date: today }))],
-        briefings: summary ? [...old.briefings, { id: crypto.randomUUID(), projectId: briefingProject, summary, date: today }] : old.briefings };
-    });
-    setBriefing(null); setTranscript(''); setAudio(null); setMessage('Werklijst toegevoegd. Sla op.');
+      const next = addContractorBriefing(data, projectId, report, todayAmsterdam());
+      change(() => next);
+      try { await save(next); }
+      catch (error) {
+        // De regels blijven staan bij een opslagfout; opnieuw opslaan hoeft de opname niet te herhalen.
+        setError('Klussen en materialen toegevoegd, maar nog niet opgeslagen. ' + (error instanceof Error ? error.message : 'Probeer Opslaan opnieuw.'));
+      }
+    } finally { setBusy(''); }
   }
 
   return <div className="app-shell min-h-screen bg-background">
-    <AppNavigation /><DashboardHeader user={user} title="Aannemer" />
-    <main className="mx-auto max-w-4xl space-y-4 px-4 pb-16 pt-5 md:px-6">
-      <div className="flex items-center justify-between gap-3">
-        <div><h1 className="text-2xl font-semibold">Aannemer</h1><p className="text-sm text-muted-foreground">{data.profile.name || 'Eigen werkadministratie'}</p></div>
-        <Button onClick={() => run('Opslaan', async () => { await save(); })} disabled={loading || !dirty || !!busy || recording}><Save className="mr-2 h-4 w-4" />{dirty ? 'Opslaan' : 'Opgeslagen'}</Button>
+    <AppNavigation /><DashboardHeader user={user} title="Projecten" compact />
+    <main className="mx-auto max-w-5xl space-y-2 px-2 pb-16 pt-2 sm:px-4">
+      <div className="sticky top-0 z-10 flex min-h-11 items-center justify-between gap-3 bg-background/95 py-1 backdrop-blur">
+        <p role="status" className="text-xs text-muted-foreground">{busy === 'GPS bijwerken' ? 'GPS controleren…' : gpsStatus}</p>
+        <Button size="sm" onClick={() => run('Opslaan', async () => { await save(); })} disabled={loading || !dirty || !!busy || recording}><Save className="mr-1.5 h-3.5 w-3.5" />{dirty ? 'Opslaan' : 'Opgeslagen'}</Button>
       </div>
-      {busy && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}
+      {busy && busy !== 'GPS bijwerken' && busy !== 'Opname verwerken' && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}
       {error && <p role="alert" className="rounded-md border border-destructive/50 p-3 text-sm text-destructive">{error}</p>}
-      {gpsStatus && <p role="status" className="text-xs text-muted-foreground">{gpsStatus}</p>}
-      {message && <p role="status" className="text-sm text-emerald-500">{message}</p>}
+      {message && message !== 'Opgeslagen.' && <p role="status" className="text-sm text-emerald-500">{message}</p>}
       {loading || isUserLoading ? <p className="text-sm text-muted-foreground">Laden…</p> : !user ? null :
-      <fieldset disabled={!!busy} className="min-w-0 space-y-4">
-        <Tabs value={tab} onValueChange={value => { if (!recording) setTab(value); }} className="space-y-4">
-          <TabsList className="grid h-auto w-full grid-cols-[0.72fr_1fr_1fr_0.95fr_1fr] [&>button]:min-h-9 [&>button]:px-0 [&>button]:text-[11px] min-[380px]:[&>button]:text-xs sm:[&>button]:text-sm">
-            <TabsTrigger value="week">Week</TabsTrigger><TabsTrigger value="projection">Projectie</TabsTrigger>
+      <fieldset disabled={!!busy && (busy !== 'GPS bijwerken' || tab !== 'projects')} className="min-w-0 space-y-4">
+        <Tabs value={tab} onValueChange={value => { if (!recording) setTab(value); }} className="space-y-2">
+          <TabsList className="grid h-auto w-full grid-cols-4 [&>button]:min-h-9 [&>button]:px-0 [&>button]:text-[11px] min-[380px]:[&>button]:text-xs sm:[&>button]:text-sm">
             <TabsTrigger value="projects">Projecten</TabsTrigger>
-            <TabsTrigger value="tasks">Werklijst</TabsTrigger><TabsTrigger value="profile">Gegevens</TabsTrigger>
+            <TabsTrigger value="week">Week</TabsTrigger><TabsTrigger value="projection">Projectie</TabsTrigger>
+            <TabsTrigger value="profile">Gegevens</TabsTrigger>
           </TabsList>
           <TabsContent value="projection">
             <ContractorProjection data={data} invoices={lockedWeeks} today={today}
@@ -587,60 +523,8 @@ export default function AannemerPage() {
             </Panel>
           </TabsContent>
           <TabsContent value="projects" className="space-y-3">
-            <Button className="w-full" onClick={addProject}><Plus className="mr-2 h-4 w-4" />Project toevoegen</Button>
-            {data.projects.map(p => <Panel key={p.id}>
-              <Field label="Projectnaam"><Input maxLength={120} value={p.name} placeholder="Bijv. renovatie Amsterdam" onChange={e => changeProject(p.id, { name: e.target.value })} /></Field>
-              <Field label="Projectadres"><Input maxLength={300} value={p.address} placeholder="Straat, huisnummer, postcode, plaats" onChange={e => changeProject(p.id, { address: e.target.value, coords: null })} /></Field>
-              <div className="flex flex-wrap items-center gap-2"><RouteButton address={p.address} />
-                <Button variant="outline" size="sm" disabled={!p.address.trim()} onClick={() => linkAddress(p.address, p.id)}><MapPin className="mr-1 h-4 w-4" />{p.coords ? 'GPS opnieuw koppelen' : 'Koppel GPS-adres'}</Button>
-                <Button variant="ghost" size="sm" onClick={() => captureLocation(p.id)}>GPS hier vastleggen</Button>
-              </div>
-              <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{p.coords ? 'GPS-locatie gekoppeld' : p.address.trim() ? 'GPS wordt na opslaan automatisch gekoppeld' : 'Vul een adres in voor automatische GPS-uren'}</span>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={p.active} onChange={e => changeProject(p.id, { active: e.target.checked })} />Actief</label></div>
-            </Panel>)}
-          </TabsContent>
-          <TabsContent value="tasks" className="space-y-3">
-            <Panel>
-              <Field label="Project">
-                <select className={inputClass} value={briefingProject} disabled={recording || !!briefing} onChange={e => { setTaskProject(e.target.value); setBriefing(null); setTranscript(''); setAudio(null); }}>
-                  {!data.projects.length && <option value="">Voeg eerst een project toe</option>}
-                  {data.projects.map(p => <option key={p.id} value={p.id}>{p.name || p.address || 'Naamloos project'}{!p.active ? ' (inactief)' : ''}</option>)}
-                </select>
-              </Field>
-              {!briefingProject ? <Button variant="outline" onClick={() => setTab('projects')}>Project toevoegen</Button> : <>
-                <div className="flex items-center gap-2"><Mic className="h-5 w-5 text-primary" /><h2 className="font-semibold">Werkbespreking</h2></div>
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={consent} disabled={recording} onChange={e => setConsent(e.target.checked)} />De gesprekspartner weet dat ik opneem en gaat akkoord.</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {recording ? <Button variant="destructive" onClick={() => recorder.current?.stop()}><Square className="mr-2 h-4 w-4" />Stop opname</Button>
-                    : <Button disabled={!consent} onClick={startRecording}><Mic className="mr-2 h-4 w-4" />Opnemen</Button>}
-                  <label className="text-sm"><span className="sr-only">Audio uploaden</span><input type="file" accept="audio/*,.webm,.m4a,.mp3" disabled={recording || !consent} className="max-w-[200px] text-xs"
-                    onChange={e => { const f = e.target.files?.[0]; if (f && f.size <= MAX_AUDIO) { setAudio(f); setBriefing(null); } else if (f) setError('Maximaal 3,5 MB per opname.'); e.target.value = ''; }} /></label>
-                </div>
-                {audio && <p className="text-xs text-muted-foreground">Opname gereed · {Math.round(audio.size / 1024)} KB <button type="button" className="underline" onClick={() => setAudio(null)}>Verwijder</button></p>}
-                <textarea className={inputClass + ' min-h-24'} maxLength={30000} value={transcript} disabled={recording} onChange={e => { setTranscript(e.target.value); setBriefing(null); }} placeholder="Of plak de uitleg / het transcript uit ChatGPT…" />
-                <Button className="w-full" disabled={recording || (!transcript.trim() && !audio)} onClick={analyzeBriefing}>Maak werklijst met AI</Button>
-                <p className="text-xs text-muted-foreground">Opnames maximaal 12 minuten of 3,5 MB. Alleen de goedgekeurde korte samenvatting en taken worden opgeslagen.</p>
-                {briefing && <div className="space-y-2 rounded-md border p-3">
-                  <p className="text-sm font-medium">Controleer de AI-werklijst</p>
-                  <Input maxLength={240} value={briefing.summary} onChange={e => setBriefing({ ...briefing, summary: e.target.value })} />
-                  {briefing.tasks.map((t, i) => <div key={i} className="flex gap-2"><Input maxLength={300} value={t} onChange={e => setBriefing({ ...briefing, tasks: briefing.tasks.map((v, j) => i === j ? e.target.value : v) })} />
-                    <Button size="icon" variant="ghost" aria-label="Verwijder voorgestelde taak" onClick={() => setBriefing({ ...briefing, tasks: briefing.tasks.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button></div>)}
-                  <div className="flex gap-2"><Button onClick={acceptBriefing}>Voeg toe aan werklijst</Button><Button variant="ghost" onClick={() => setBriefing(null)}>Sluiten</Button></div>
-                </div>}
-              </>}
-            </Panel>
-            {briefingProject && <Panel>
-              <div className="flex items-center justify-between"><h2 className="font-semibold">Werklijst</h2><span className="text-sm text-muted-foreground">{data.tasks.filter(t => t.projectId === briefingProject && t.done).length}/{data.tasks.filter(t => t.projectId === briefingProject).length} klaar</span></div>
-              {data.briefings.filter(b => b.projectId === briefingProject).slice(-1).map(b => <p key={b.id} className="text-sm text-muted-foreground">{b.summary}</p>)}
-              <div className="flex gap-2"><Input placeholder="Nieuwe klus…" value={taskText} maxLength={300} onChange={e => setTaskText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTask(); } }} /><Button size="icon" aria-label="Voeg taak toe" onClick={addTask}><Plus className="h-4 w-4" /></Button></div>
-              {data.tasks.filter(t => t.projectId === briefingProject).sort((a, b) => Number(a.done) - Number(b.done)).map(t => <div key={t.id} className="flex items-center gap-2 rounded-md border p-2">
-                <input aria-label={t.done ? 'Taak heropenen' : 'Taak afvinken'} type="checkbox" checked={t.done} className="h-5 w-5 shrink-0"
-                  onChange={e => change(old => ({ ...old, tasks: old.tasks.map(v => v.id === t.id ? { ...v, done: e.target.checked } : v) }))} />
-                <Input aria-label="Taak" maxLength={300} className={'flex-1 border-0 ' + (t.done ? 'text-muted-foreground line-through' : '')} value={t.text}
-                  onChange={e => change(old => ({ ...old, tasks: old.tasks.map(v => v.id === t.id ? { ...v, text: e.target.value } : v) }))} />
-                <Button size="icon" variant="ghost" aria-label="Verwijder taak" onClick={() => change(old => ({ ...old, tasks: old.tasks.filter(v => v.id !== t.id) }))}><Trash2 className="h-4 w-4" /></Button>
-              </div>)}
-            </Panel>}
+            <ContractorProjects data={data} today={today} onChange={change}
+              recording={projectRecorder.state} onRecord={projectRecorder.toggle} recordingDisabled={!!busy} />
           </TabsContent>
           <TabsContent value="profile" className="space-y-3">
             <Panel>
@@ -678,6 +562,5 @@ export default function AannemerPage() {
         <AlertDialogFooter><AlertDialogCancel>Annuleren</AlertDialogCancel><AlertDialogAction onClick={() => { const action = confirmation?.action; setConfirmation(null); action?.(); }}>Doorgaan</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    {dirty && !loading && <div className="fixed bottom-4 right-4 z-40"><Button className="shadow-lg" disabled={!!busy || recording} onClick={() => run('Opslaan', async () => { await save(); })}><Save className="mr-2 h-4 w-4" />Opslaan</Button></div>}
   </div>;
 }

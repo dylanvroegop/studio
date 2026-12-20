@@ -87,3 +87,15 @@ const state = { ...emptyContractor(), projects: [
 assert.equal(contractorStateSchema.safeParse(state).success, true);
 assert.equal(contractorStateSchema.safeParse({ ...state, days: [{ ...materialDay, materials: [{ ...material, projectId: material.id }] }] }).success, false);
 console.log('Contractor calculation, GPS and material tests passed.');
+
+// Boodschappen zijn projectgebonden en wijzigen nooit gebruikte materialen of factuurbedragen.
+const shopping = { id: material.id, projectId: a, text: 'Buitendeur 2015 × 830', done: false, date: '2026-12-20' };
+const withShopping = contractorStateSchema.parse({ ...state, shopping: [shopping], projects: state.projects.map(p => ({ ...p, description: 'Afbouw' })) });
+assert.equal(withShopping.shopping?.[0].text, shopping.text);
+assert.equal(withShopping.projects[0].description, 'Afbouw');
+assert.deepEqual(weekTotals(withShopping.days, withShopping.profile), weekTotals(state.days, state.profile));
+assert.equal(contractorStateSchema.safeParse({ ...state, shopping: [{ ...shopping, projectId: material.id }] }).success, false);
+assert.equal(contractorStateSchema.safeParse({ ...state, shopping: [shopping, shopping] }).success, false);
+assert.equal(contractorStateSchema.safeParse({ ...state, shopping: [{ ...shopping, text: '   ' }] }).success, false);
+assert.equal(contractorStateSchema.safeParse({ ...state, shopping: [{ ...shopping, done: true }], projects: state.projects.map(p => ({ ...p, active: false })) }).success, true);
+console.log('Project shopping and legacy compatibility tests passed.');
