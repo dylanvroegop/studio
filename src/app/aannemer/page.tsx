@@ -9,7 +9,7 @@ import { ContractorProjection } from '@/components/contractor/ContractorProjecti
 import { ContractorMaterials } from '@/components/contractor/ContractorMaterials';
 import { ContractorProjects } from '@/components/contractor/ContractorProjects';
 import { useProjectRecorder } from '@/hooks/use-project-recorder';
-import { addContractorBriefing, contractorBriefingReportSchema } from '@/lib/contractor-briefing';
+import { addContractorConversation, assignContractorWork, contractorConversationReportSchema } from '@/lib/contractor-briefing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -19,7 +19,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useUser } from '@/firebase';
 import { addDays, dayKm, daysForWeek, emptyContractor, emptyDay, hoursFromTimes, distributeProjectHours, projectHoursIssue, projectHoursTotal, contractorMaterialSchema, mapsRoute, mondayOf, todayAmsterdam, weekDays, weekTotals, type ContractorState, type ContractorDay, type ContractorProfile, type ContractorProject, type ContractorCoords, type GpsSuggestion, type WeekInvoice } from '@/lib/contractor';
-import { ChevronLeft, ChevronRight, MapPin, Navigation, ReceiptText, Save } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, MapPin, Mic, Navigation, ReceiptText, RotateCcw, Save, Square } from 'lucide-react';
 
 const euro = (n: number) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(n);
 const fmt = (n: number) => new Intl.NumberFormat('nl-NL', { maximumFractionDigits: 2 }).format(n);
@@ -322,18 +322,19 @@ export default function AannemerPage() {
       changeDay({ kmOut, kmBack }); setMessage('Heen- en terugrit berekend op basis van de route. Dit zijn de afgesproken vergoedingskilometers, ook bij verblijf in een hotel.');
     });
   }
-  async function processRecording(projectId: string, audio: File, signal: AbortSignal): Promise<void> {
+  async function processRecording(_scope: string, audio: File, signal: AbortSignal): Promise<void> {
     setBusy('Opname verwerken'); setError(''); setMessage('');
     try {
       const form = new FormData();
       form.append('audio', audio);
+      form.append('projects', JSON.stringify(data.projects.map(({ id, name, address, description }) => ({ id, name, address, description }))));
       const result = await request('/api/aannemer/werkbespreking', { method: 'POST', body: form, signal });
       signal.throwIfAborted();
-      const report = contractorBriefingReportSchema.parse(result);
-      if (!report.tasks.length && !report.materials.length) {
+      const report = contractorConversationReportSchema.parse(result);
+      if (![...report.projects, ...report.unassigned].some(group => group.tasks.length || group.materials.length)) {
         setMessage('Geen klussen of materialen herkend.'); return;
       }
-      const next = addContractorBriefing(data, projectId, report, todayAmsterdam());
+      const next = addContractorConversation(data, report, todayAmsterdam());
       change(() => next);
       try { await save(next); }
       catch (error) {
@@ -346,9 +347,21 @@ export default function AannemerPage() {
   return <div className="app-shell min-h-screen bg-background">
     <AppNavigation /><DashboardHeader user={user} title="Projecten" compact />
     <main className="mx-auto max-w-5xl space-y-2 px-2 pb-16 pt-2 sm:px-4">
-      <div className="sticky top-0 z-10 flex min-h-11 items-center justify-between gap-3 bg-background/95 py-1 backdrop-blur">
+      <div className="sticky top-0 z-10 flex min-h-11 flex-wrap items-center justify-between gap-2 bg-background/95 py-1 backdrop-blur">
         <p role="status" className="text-xs text-muted-foreground">{busy === 'GPS bijwerken' ? 'GPS controleren…' : gpsStatus}</p>
-        <Button size="sm" onClick={() => run('Opslaan', async () => { await save(); })} disabled={loading || !dirty || !!busy || recording}><Save className="mr-1.5 h-3.5 w-3.5" />{dirty ? 'Opslaan' : 'Opgeslagen'}</Button>
+        <div className="ml-auto flex gap-2">
+        <Button size="sm" className="w-[132px]" variant={projectRecorder.state.phase === 'recording' ? 'destructive' : 'default'}
+          aria-label={projectRecorder.state.phase === 'recording' ? 'Stop opname' : projectRecorder.state.phase === 'retry' ? 'Opname opnieuw verwerken' : 'Opnemen voor alle projecten'}
+          aria-pressed={projectRecorder.state.phase === 'recording'}
+          disabled={loading || !data.projects.length || projectRecorder.state.phase === 'starting' || projectRecorder.state.phase === 'processing' || (!!busy && projectRecorder.state.phase !== 'recording')}
+          onClick={() => { void projectRecorder.toggle('all-projects'); }}>
+          {projectRecorder.state.phase === 'starting' || projectRecorder.state.phase === 'processing' ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+            : projectRecorder.state.phase === 'recording' ? <Square className="mr-1.5 h-3.5 w-3.5 fill-current" />
+            : projectRecorder.state.phase === 'retry' ? <RotateCcw className="mr-1.5 h-3.5 w-3.5" /> : <Mic className="mr-1.5 h-3.5 w-3.5" />}
+          {projectRecorder.state.phase === 'recording' ? 'Stoppen' : projectRecorder.state.phase === 'retry' ? 'Opnieuw' : projectRecorder.state.phase === 'processing' ? 'Verwerken' : 'Opnemen'}
+        </Button>
+        <Button size="sm" className="w-[132px]" onClick={() => run('Opslaan', async () => { await save(); })} disabled={loading || !dirty || !!busy || recording}><Save className="mr-1.5 h-3.5 w-3.5" />{dirty ? 'Opslaan' : 'Opgeslagen'}</Button>
+        </div>
       </div>
       {busy && busy !== 'GPS bijwerken' && busy !== 'Opname verwerken' && <p role="status" className="text-sm text-muted-foreground">{busy}…</p>}
       {error && <p role="alert" className="rounded-md border border-destructive/50 p-3 text-sm text-destructive">{error}</p>}
@@ -524,7 +537,9 @@ export default function AannemerPage() {
           </TabsContent>
           <TabsContent value="projects" className="space-y-3">
             <ContractorProjects data={data} today={today} onChange={change}
-              recording={projectRecorder.state} onRecord={projectRecorder.toggle} recordingDisabled={!!busy} />
+              assignmentDisabled={!!busy || recording} onAssign={(id, projectId) => {
+                void run('Opslaan', async () => { const next = assignContractorWork(data, id, projectId); change(() => next); await save(next); });
+              }} />
           </TabsContent>
           <TabsContent value="profile" className="space-y-3">
             <Panel>

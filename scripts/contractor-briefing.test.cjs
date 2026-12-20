@@ -18,11 +18,55 @@ function loader(stubs = {}, globals = {}) {
   return load;
 }
 const load = loader();
-const { addContractorBriefing, materialName } = load('src/lib/contractor-briefing.ts');
+const { addContractorBriefing, addContractorConversation, assignContractorWork, materialName } = load('src/lib/contractor-briefing.ts');
 const { emptyContractor, emptyDay, contractorStateSchema } = load('src/lib/contractor.ts');
 const a = '10000000-0000-4000-8000-000000000001', b = '10000000-0000-4000-8000-000000000002';
 const projects = [a, b].map(id => ({ id, name: '', address: id === a ? 'Rijksstraatweg 47' : 'Zuideinde 343', coords: null, active: true }));
 const base = { ...emptyContractor(), projects, days: [{ ...emptyDay('2026-12-20'), projectIds: [a], hours: 8 }] };
+
+test('één gesprek verdeelt klussen en materialen over vijf projecten, ook bij terugkeer naar een project', () => {
+  const five = ['Rijksstraatweg 47', 'Zuideinde 343', 'Eerste Nassaustraat 21-1', 'Prunuslaan 55', 'Middenweg 321'].map((address, i) => ({
+    ...projects[0], id: `10000000-0000-4000-8000-00000000000${i + 1}`, address,
+  }));
+  const state = { ...base, projects: five };
+  const report = { projects: five.map((p, i) => ({ projectId: p.id, tasks: [`Klus ${i + 1}`], materials: [`Materiaal ${i + 1} halen`] })), unassigned: [] };
+  report.projects.push({ projectId: a, tasks: ['Klus 1', 'Deur hangen'], materials: ['Materiaal 1 kopen'] });
+  const result = addContractorConversation(state, report, '2026-12-20');
+  assert.equal(result.tasks.length, 6); assert.equal(result.shopping.length, 5);
+  for (const [i, project] of five.entries()) {
+    assert.ok(result.tasks.some(row => row.projectId === project.id && row.text === `Klus ${i + 1}`));
+    assert.deepEqual(result.shopping.filter(row => row.projectId === project.id).map(row => row.text), [`Materiaal ${i + 1}`]);
+  }
+  assert.deepEqual(result.days, state.days);
+  assert.equal(contractorStateSchema.safeParse(result).success, true);
+  assert.deepEqual(addContractorConversation(result, report, '2026-12-20'), result);
+});
+
+test('onduidelijke regels blijven opgeslagen en zijn zonder verlies aan een project te koppelen', () => {
+  const report = { projects: [{ projectId: a, tasks: ['Deur hangen'], materials: [] }],
+    unassigned: [{ projectHint: 'Nieuwe straat', tasks: ['Keuken plaatsen'], materials: ['Beslag kopen'] }] };
+  const saved = contractorStateSchema.parse(JSON.parse(JSON.stringify(addContractorConversation(base, report, '2026-12-20'))));
+  assert.equal(saved.tasks.length, 1); assert.equal(saved.unassignedWork.length, 1);
+  assert.deepEqual(saved.unassignedWork[0].materials, ['Beslag']);
+  assert.equal(addContractorConversation(saved, report, '2026-12-20').unassignedWork.length, 1);
+  const assigned = assignContractorWork(saved, saved.unassignedWork[0].id, b);
+  assert.equal(assigned.unassignedWork.length, 0);
+  assert.deepEqual(assigned.tasks.filter(row => row.projectId === b).map(row => row.text), ['Keuken plaatsen']);
+  assert.deepEqual(assigned.shopping.map(row => [row.projectId, row.text]), [[b, 'Beslag']]);
+  assert.deepEqual(assigned.days, base.days);
+});
+
+test('onbekende project-ID past niets toe; losse regels overleven gelijktijdige GPS-import', () => {
+  const report = { projects: [{ projectId: a, tasks: ['Deur hangen'], materials: [] },
+    { projectId: '10000000-0000-4000-8000-000000000099', tasks: ['Keuken plaatsen'], materials: [] }], unassigned: [] };
+  assert.throws(() => addContractorConversation(base, report, '2026-12-20'), /bestaat niet/);
+  assert.equal(base.tasks.length, 0);
+  const edited = addContractorConversation(base, { projects: [], unassigned: [{ projectHint: '', tasks: ['Deur hangen'], materials: [] }] }, '2026-12-20');
+  const { mergeContractorSave } = load('src/lib/contractor-save.ts');
+  const latest = { ...base, days: [...base.days, { ...emptyDay('2026-12-21'), source: 'gps_auto', hours: 2, projectIds: [b] }] };
+  const merged = mergeContractorSave(base, edited, latest);
+  assert.equal(merged.days.length, 2); assert.equal(merged.unassignedWork[0].projectHint, 'Project niet genoemd');
+});
 
 test('korte klussen en kale materiaalnamen belanden alleen bij het gekozen project', () => {
   const result = addContractorBriefing(base, b, { tasks: ['Fermacell leggen', 'Keuken plaatsen', 'Meterkast ombouwen'], materials: ['Buitendeur kopen', 'Beslag halen', 'Binnendeur', 'Fermacell halen'] }, '2026-12-20');
@@ -141,15 +185,17 @@ test('API geeft aparte materiaalregels terug en weigert anonieme aanvragen', asy
   const globals = { process: { env: { OPENAI_API_KEY: 'test' } }, fetch: async (_, options) => {
     calls++;
     const body = JSON.parse(options.body);
-    assert.deepEqual(body.text.format.schema.required, ['tasks', 'materials']);
+    assert.deepEqual(body.text.format.schema.required, ['projects', 'unassigned']);
+    assert.deepEqual(JSON.parse(body.input).projects.map(p => p.address), projects.map(p => p.address));
+    assert.deepEqual(body.text.format.schema.properties.projects.items.properties.projectId.enum, [a, b]);
     assert.equal(body.store, false);
-    return Response.json({ status: 'completed', output_text: JSON.stringify({ tasks: ['Keuken plaatsen'], materials: ['Buitendeur'] }) });
+    return Response.json({ status: 'completed', output_text: JSON.stringify({ projects: [{ projectId: b, tasks: ['Keuken plaatsen'], materials: ['Buitendeur'] }], unassigned: [] }) });
   } };
   const stubs = { '@/lib/bank-api-auth': { resolveUid: async () => 'owner', noStoreHeaders: () => ({ 'Cache-Control': 'no-store' }) }, '@/lib/demo-trial-server': { ensureDemoTrialActiveByUid: async () => null } };
   const route = loader(stubs, globals)('src/app/api/aannemer/werkbespreking/route.ts');
-  const form = new FormData(); form.append('text', 'Keuken plaatsen en een buitendeur kopen.');
+  const form = new FormData(); form.append('text', 'Zuideinde: keuken plaatsen en een buitendeur kopen.'); form.append('projects', JSON.stringify(projects));
   const response = await route.POST(new Request('http://localhost/api/aannemer/werkbespreking', { method: 'POST', body: form }));
-  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { tasks: ['Keuken plaatsen'], materials: ['Buitendeur'] });
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { projects: [{ projectId: b, tasks: ['Keuken plaatsen'], materials: ['Buitendeur'] }], unassigned: [] });
   const denied = loader({ ...stubs, '@/lib/bank-api-auth': { resolveUid: async () => null } }, globals)('src/app/api/aannemer/werkbespreking/route.ts');
   assert.equal((await denied.POST(new Request('http://localhost'))).status, 401); assert.equal(calls, 1);
 });
@@ -162,7 +208,7 @@ test('geen API-tegoed geeft een bruikbare fout; onvolledige AI-uitvoer wordt nie
     [{ status: 'completed', output_text: '{"tasks":["Deur hangen"]}' }, 200, 502, /mislukt/],
   ]) {
     const route = loader(stubs, { process: { env: { OPENAI_API_KEY: 'test' } }, fetch: async () => Response.json(result, { status: upstreamStatus }) })('src/app/api/aannemer/werkbespreking/route.ts');
-    const form = new FormData(); form.append('text', 'Een deur hangen');
+    const form = new FormData(); form.append('text', 'Een deur hangen'); form.append('projects', JSON.stringify(projects));
     const response = await route.POST(new Request('http://localhost', { method: 'POST', body: form }));
     assert.equal(response.status, expectedStatus); assert.match((await response.json()).error, error);
   }

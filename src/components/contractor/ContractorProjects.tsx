@@ -1,21 +1,19 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Mic, Pencil, Plus, RotateCcw, Square, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import type { ContractorProject, ContractorState, ContractorTask } from '@/lib/contractor';
-import type { ProjectRecordingState } from '@/hooks/use-project-recorder';
 
 interface ContractorProjectsProps {
   data: ContractorState;
   today: string;
   onChange: (update: (old: ContractorState) => ContractorState) => void;
-  recording: ProjectRecordingState;
-  recordingDisabled: boolean;
-  onRecord: (projectId: string) => Promise<void>;
+  assignmentDisabled: boolean;
+  onAssign: (id: string, projectId: string) => void;
 }
 
 interface ProjectListProps {
@@ -85,13 +83,13 @@ function ProjectList({ title, project, rows, onAdd, onEdit, onRemove, limitReach
   </section>;
 }
 
-export function ContractorProjects({ data, today, onChange, recording, recordingDisabled, onRecord }: ContractorProjectsProps) {
+export function ContractorProjects({ data, today, onChange, assignmentDisabled, onAssign }: ContractorProjectsProps) {
   const [showInactive, setShowInactive] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<ContractorProject | null>(null);
   const [editError, setEditError] = useState('');
   const [removing, setRemoving] = useState<{ list: 'tasks' | 'shopping'; row: ContractorTask } | null>(null);
-  const visible = data.projects.filter(project => showInactive || project.active || project.id === recording.projectId);
+  const visible = data.projects.filter(project => showInactive || project.active);
   const inactive = data.projects.filter(project => !project.active).length;
   const allCollapsed = visible.length > 0 && visible.every(project => collapsed.has(project.id));
 
@@ -125,16 +123,26 @@ export function ContractorProjects({ data, today, onChange, recording, recording
           <Plus className="mr-1 h-3.5 w-3.5" />Project</Button>
       </div>
     </div>
+    {!!data.unassignedWork?.length && <section className="space-y-2 rounded-md border p-2" aria-label="Nog koppelen">
+      <h2 className="text-sm font-semibold">Nog koppelen</h2>
+      {data.unassignedWork.map(group => <div key={group.id} className="grid gap-1 border-t pt-2 min-[560px]:grid-cols-[1fr_180px]">
+        <div className="min-w-0 text-xs"><p className="font-medium">{group.projectHint}</p>
+          {!!group.tasks.length && <p className="text-muted-foreground">Klussen: {group.tasks.join(' · ')}</p>}
+          {!!group.materials.length && <p className="text-muted-foreground">Materialen: {group.materials.join(' · ')}</p>}
+        </div>
+        <select className="h-9 min-w-0 rounded-md border bg-background px-2 text-sm" value="" disabled={assignmentDisabled}
+          aria-label={`Project voor ${group.projectHint}`} onChange={event => { if (event.target.value) onAssign(group.id, event.target.value); }}>
+          <option value="">Kies project</option>
+          {data.projects.map(project => <option key={project.id} value={project.id}>{project.address || project.name || 'Project'}{project.active ? '' : ' (inactief)'}</option>)}
+        </select>
+      </div>)}
+    </section>}
     {!visible.length && <p className="py-4 text-sm text-muted-foreground">{inactive ? 'Geen actieve projecten.' : 'Voeg een project toe om klussen en materialen bij te houden.'}</p>}
     {visible.map(project => {
       const title = project.address || project.name || 'Project zonder adres';
       const tasks = data.tasks.filter(row => row.projectId === project.id);
       const shopping = (data.shopping || []).filter(row => row.projectId === project.id);
       const closed = collapsed.has(project.id);
-      const phase = recording.projectId === project.id ? recording.phase : 'idle';
-      const waiting = phase === 'starting' || phase === 'processing';
-      const recordingHere = phase === 'recording';
-      const micLabel = recordingHere ? 'Stop opname' : phase === 'retry' ? 'Opname opnieuw verwerken' : waiting ? 'Opname verwerken' : 'Klussen en materialen inspreken';
       return <article key={project.id} className={cn('overflow-hidden rounded-md border', !project.active && 'opacity-60')} aria-label={title}>
         <div className="flex min-h-10 items-center gap-1 bg-muted/40 px-2">
           <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold" aria-expanded={!closed}
@@ -142,14 +150,6 @@ export function ContractorProjects({ data, today, onChange, recording, recording
             {closed ? <ChevronRight className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
             <span className="break-words">{title}</span>
           </button>
-          <Button type="button" variant="ghost" size="icon"
-            className={cn('h-9 w-8 shrink-0', recordingHere && 'bg-destructive/10 text-destructive', phase === 'retry' && 'text-amber-500')}
-            aria-label={`${micLabel} ${title}`} aria-pressed={recordingHere}
-            disabled={waiting || (!recordingHere && recordingDisabled) || (recording.phase !== 'idle' && recording.projectId !== project.id)}
-            onClick={() => { void onRecord(project.id); }}>
-            {waiting ? <Loader2 className="h-4 w-4 animate-spin" /> : recordingHere ? <Square className="h-3.5 w-3.5 animate-pulse fill-current" />
-              : phase === 'retry' ? <RotateCcw className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </Button>
           <label className="flex min-h-10 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground"><input type="checkbox" checked={project.active}
             aria-label={`Actief ${title}`} onChange={event => onChange(old => ({ ...old, projects: old.projects.map(row => row.id === project.id ? { ...row, active: event.target.checked } : row) }))} />Actief</label>
           <Button type="button" variant="ghost" size="icon" className="h-9 w-8 shrink-0" aria-label={`Bewerk ${title}`}

@@ -10,10 +10,10 @@ const time = (day: Record<string, unknown> | undefined): Record<string, unknown>
 export function mergeContractorSave(base: ContractorState, edited: ContractorState, latest: ContractorState): ContractorState {
   function merge(before: any, ours: any, theirs: any, field: string): any {
     // Oudere administraties hebben nog geen boodschappen per project.
-    if (field === 'shopping') { before ??= []; ours ??= []; theirs ??= []; }
+    if (field === 'shopping' || field === 'unassignedWork') { before ??= []; ours ??= []; theirs ??= []; }
     if (equal(ours, before)) return theirs;
     if (equal(theirs, before) || equal(ours, theirs)) return ours;
-    if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs) && ['projects', 'days', 'tasks', 'shopping', 'briefings'].includes(field)) {
+    if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs) && ['projects', 'days', 'tasks', 'shopping', 'briefings', 'unassignedWork'].includes(field)) {
       const key = field === 'days' ? 'date' : 'id';
       const ids = [...new Set([...theirs, ...ours].map(v => v[key]))];
       return ids.map(id => merge(before.find(v => v[key] === id), ours.find(v => v[key] === id), theirs.find(v => v[key] === id), field + ':' + id)).filter(Boolean);

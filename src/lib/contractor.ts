@@ -90,12 +90,18 @@ export const contractorStateSchema = z.object({
   days: z.array(contractorDaySchema).max(1000),
   tasks: z.array(contractorTaskSchema).max(600),
   shopping: z.array(contractorTaskSchema).max(600).optional(),
+  unassignedWork: z.array(z.object({
+    id, date, projectHint: text(300),
+    tasks: z.array(z.string().trim().min(1).max(300)).max(60),
+    materials: z.array(z.string().trim().min(1).max(300)).max(60),
+  })).max(80).optional(),
   briefings: z.array(contractorBriefingSchema).max(150),
 }).superRefine((value, ctx) => {
   const projectIds = new Set(value.projects.map(p => p.id));
   const distinct = (values: string[]) => new Set(values).size === values.length;
   if (!distinct(value.projects.map(p => p.id)) || !distinct(value.days.map(d => d.date))
-      || !distinct(value.tasks.map(t => t.id)) || !distinct((value.shopping || []).map(t => t.id)) || !distinct(value.briefings.map(b => b.id))) {
+      || !distinct(value.tasks.map(t => t.id)) || !distinct((value.shopping || []).map(t => t.id)) || !distinct(value.briefings.map(b => b.id))
+      || !distinct((value.unassignedWork || []).map(row => row.id))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Dubbele records.' });
   }
   if (value.days.some(d => d.projectIds.some(p => !projectIds.has(p)) || (d.materials || []).some(row => !projectIds.has(row.projectId)))
